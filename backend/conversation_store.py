@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from source_snapshot_store import SourceSnapshotStore
+from source_snapshot_store import ( SourceSnapshot, SourceSnapshotStore )
 from conversation_models import ( ConversationMemberSummary, ConversationListItem, IncomingConversationInvitation, ConversationMessage, ConversationSummary, CreateConversationRequest )
 
 class ConversationStore:
@@ -62,6 +62,21 @@ class ConversationStore:
                     sequence INTEGER NOT NULL CHECK(sequence >= 1),
                     message_json TEXT NOT NULL,
                     UNIQUE(conversation_id, sequence)
+                )
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS conversation_sources (
+                    conversation_id TEXT NOT NULL,
+                    source_snapshot_id TEXT NOT NULL,
+                    added_by TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    PRIMARY KEY (
+                        conversation_id,
+                        source_snapshot_id
+                    )
                 )
                 """
             )
@@ -152,6 +167,34 @@ class ConversationStore:
                 """
             )
 
+            connection.execute(
+                """
+                INSERT INTO conversation_sources (
+                    conversation_id,
+                    source_snapshot_id,
+                    added_by,
+                    added_at
+                )
+                SELECT
+                    c.id,
+                    c.source_snapshot_id,
+                    m.user_id,
+                    c.created_at
+                FROM conversations AS c
+                JOIN conversation_members AS m
+                    ON m.conversation_id = c.id
+                    AND m.role = 'owner'
+                JOIN source_snapshots AS s
+                    ON s.id = c.source_snapshot_id
+                    AND s.owner_id = m.user_id
+                WHERE c.source_snapshot_id IS NOT NULL
+                ON CONFLICT(
+                    conversation_id,
+                    source_snapshot_id
+                ) DO NOTHING
+                """
+            )
+
             connection.commit()
 
     def create_or_get(
@@ -185,6 +228,7 @@ class ConversationStore:
                     c.title,
                     c.created_at,
                     c.updated_at,
+                    c.source_snapshot_id,
                     (
                         SELECT COUNT(*)
                         FROM conversation_members AS member
@@ -265,6 +309,25 @@ class ConversationStore:
                 ),
             )
 
+            if source_snapshot_id is not None:
+                connection.execute(
+                    """
+                    INSERT INTO conversation_sources (
+                        conversation_id,
+                        source_snapshot_id,
+                        added_by,
+                        added_at
+                    )
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        str(request.id),
+                        source_snapshot_id,
+                        str(user_id),
+                        now,
+                    ),
+                )
+
             result = ConversationSummary(
                 id=request.id,
                 title=title,
@@ -278,6 +341,131 @@ class ConversationStore:
 
             return result
 
+    def add_source(
+        self,
+        conversation_id: UUID,
+        source_snapshot_id: UUID,
+        user_id: UUID,
+    ) -> None:
+        conversation = str(conversation_id)
+        snapshot = str(source_snapshot_id)
+        user = str(user_id)
+        now = datetime.now(timezone.utc).isoformat()
+
+        with closing(
+            sqlite3.connect(self.database_path)
+        ) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+
+            membership = connection.execute(
+                """
+                SELECT 1
+                FROM conversation_members
+                WHERE conversation_id = ?
+                  AND user_id = ?
+                """,
+                (conversation, user),
+            ).fetchone()
+
+            if membership is None:
+                raise PermissionError("会话不存在或无权访问。")
+
+            source = connection.execute(
+                """
+                SELECT 1
+                FROM source_snapshots
+                WHERE id = ?
+                  AND owner_id = ?
+                """,
+                (snapshot, user),
+            ).fetchone()
+
+            if source is None:
+                raise PermissionError("源码版本不存在或无权使用。")
+
+            cursor = connection.execute(
+                """
+                INSERT INTO conversation_sources (
+                    conversation_id,
+                    source_snapshot_id,
+                    added_by,
+                    added_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(
+                    conversation_id,
+                    source_snapshot_id
+                ) DO NOTHING
+                """,
+                (
+                    conversation,
+                    snapshot,
+                    user,
+                    now,
+                ),
+            )
+
+            if cursor.rowcount > 0:
+                connection.execute(
+                    """
+                    UPDATE conversations
+                    SET updated_at = ?,
+                        turn_revision = turn_revision + 1
+                    WHERE id = ?
+                    """,
+                    (now, conversation),
+                )
+
+            connection.commit()
+
+    def list_sources(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> list[SourceSnapshot]:
+        with closing(
+            sqlite3.connect(self.database_path)
+        ) as connection:
+            connection.row_factory = sqlite3.Row
+
+            membership = connection.execute(
+                """
+                SELECT 1
+                FROM conversation_members
+                WHERE conversation_id = ?
+                  AND user_id = ?
+                """,
+                (str(conversation_id), str(user_id)),
+            ).fetchone()
+
+            if membership is None:
+                raise PermissionError("会话不存在或无权访问。")
+
+            rows = connection.execute(
+                """
+                SELECT
+                    s.id,
+                    s.owner_id,
+                    s.name,
+                    s.collection_name
+                FROM conversation_sources AS link
+                JOIN source_snapshots AS s
+                    ON s.id = link.source_snapshot_id
+                WHERE link.conversation_id = ?
+                ORDER BY link.added_at ASC, s.id ASC
+                """,
+                (str(conversation_id),),
+            ).fetchall()
+
+        return [
+            SourceSnapshot(
+                id=UUID(row["id"]),
+                owner_id=UUID(row["owner_id"]),
+                name=row["name"],
+                collection_name=row["collection_name"],
+            )
+            for row in rows
+        ]
 
     def list_conversations(
         self,

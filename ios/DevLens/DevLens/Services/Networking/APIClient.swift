@@ -78,7 +78,8 @@ final class APIClient:
     AuthService,
     ProfileService,
     FriendService,
-    ConversationInvitationService {
+    ConversationInvitationService,
+    SourceSnapshotService {
     #if targetEnvironment(simulator)
     private let baseURL = "http://127.0.0.1:8000"
     #else
@@ -570,6 +571,21 @@ final class APIClient:
 
         return try await sendJSONRequest(
             path: "/v1/conversations",
+            method: "GET",
+            accessToken: accessToken
+        )
+    }
+
+    func listSourceSnapshots() async throws -> [SourceSnapshotSummary] {
+        guard let accessToken = accessTokenProvider() else {
+            throw APIError.httpFailure(
+                statusCode: 401,
+                message: "请先登录。"
+            )
+        }
+
+        return try await sendJSONRequest(
+            path: "/v1/source-snapshots",
             method: "GET",
             accessToken: accessToken
         )

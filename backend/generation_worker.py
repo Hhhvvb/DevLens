@@ -28,12 +28,18 @@ async def execute_generation(
         if task_input is None:
             raise RuntimeError("任务输入不存在。")
 
+        collection_name = task_input.collection_name
+
+        if task_input.collection_names is not None:
+            collection_name = None
+
         snapshot.source_chunks = await asyncio.to_thread(
             search_with_history,
             retriever,
             task_input.question,
             task_input.history,
-            collection_name=task_input.collection_name,
+            collection_name=collection_name,
+            collection_names=task_input.collection_names,
         )
 
         saved = await asyncio.to_thread(

@@ -9,6 +9,7 @@ class GenerationInput(BaseModel):
     history: list[tuple[Literal["human", "ai"], str]] = Field(default_factory=list, max_length=40,)
     author_id: UUID | None = None
     collection_name: str | None = None
+    collection_names: list[str] | None = None
 
 class GenerationState(str, Enum):
     queued = "queued"

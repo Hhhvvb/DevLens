@@ -167,8 +167,18 @@ class GenerationStore:
             existing_input = self.get_input(snapshot.id)
 
             retry_input = task_input
-            if existing_input is not None and existing_input.author_id is None:
-                retry_input = task_input.model_copy(update={"author_id": None})
+            if existing_input is not None:
+                retry_input = task_input.model_copy(
+                    update={
+                        "collection_name": existing_input.collection_name,
+                        "collection_names": existing_input.collection_names,
+                    }
+                )
+
+                if existing_input.author_id is None:
+                    retry_input = retry_input.model_copy(
+                        update={"author_id": None}
+                    )
 
             if (
                 existing.conversation_id != snapshot.conversation_id

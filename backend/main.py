@@ -33,6 +33,7 @@ from auth_dependencies import get_current_user
 from avatar_service import MAX_AVATAR_UPLOAD_BYTES, prepare_avatar
 from friend_models import FriendSummary, IncomingFriendRequest
 from source_snapshot_store import SourceSnapshotStore
+from source_snapshot_models import SourceSnapshotSummary
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -698,30 +699,31 @@ async def create_generation(
 
     history = prepare_history(request)
 
-    collection_name = None
-
-    if conversation.source_snapshot_id is not None:
-        source_store = http_request.app.state.source_snapshot_store
-
-        source_snapshot = await run_in_threadpool(
-            source_store.get_for_owner,
-            conversation.source_snapshot_id,
+    try:
+        source_snapshots = await run_in_threadpool(
+            conversation_store.list_sources,
+            request.conversation_id,
             user.id,
         )
+    except PermissionError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
 
-        if source_snapshot is None:
-            raise HTTPException(
-                status_code=404,
-                detail="源码版本不存在或无权访问。",
-            )
+    collection_names = None
 
-        collection_name = source_snapshot.collection_name
+    if source_snapshots:
+        collection_names = [
+            source.collection_name
+            for source in source_snapshots
+        ]
 
     task_input = GenerationInput(
         question=question,
         history=history,
         author_id=user.id,
-        collection_name=collection_name
+        collection_names=collection_names,
     )
 
     snapshot = GenerationSnapshot(
@@ -840,6 +842,29 @@ async def subscribe_generation(
             "X-Accel-Buffering": "no",
         },
     )
+
+@app.get(
+    "/v1/source-snapshots",
+    response_model=list[SourceSnapshotSummary],
+)
+async def list_source_snapshots(
+    http_request: Request,
+    user: AuthUser = Depends(get_current_user),
+):
+    store = http_request.app.state.source_snapshot_store
+
+    snapshots = await run_in_threadpool(
+        store.list_for_owner,
+        user.id,
+    )
+
+    return [
+        SourceSnapshotSummary(
+            id=snapshot.id,
+            name=snapshot.name,
+        )
+        for snapshot in snapshots
+    ]
 
 @app.post(
     "/v1/conversations",

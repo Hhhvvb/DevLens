@@ -3,6 +3,23 @@ import Foundation
 nonisolated struct CreateConversationRequest: Encodable {
     let id: UUID
     let title: String
+    let sourceSnapshotID: UUID?
+
+    init(
+        id: UUID,
+        title: String,
+        sourceSnapshotID: UUID? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceSnapshotID = sourceSnapshotID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case sourceSnapshotID = "source_snapshot_id"
+    }
 }
 
 nonisolated struct MarkConversationReadRequest: Encodable {
@@ -16,6 +33,7 @@ nonisolated struct ConversationSummary: Decodable, Identifiable {
     let updatedAt: Date
     let memberCount: Int
     let unreadCount: Int?
+    let sourceSnapshotID: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -24,6 +42,7 @@ nonisolated struct ConversationSummary: Decodable, Identifiable {
         case updatedAt = "updated_at"
         case memberCount = "member_count"
         case unreadCount = "unread_count"
+        case sourceSnapshotID = "source_snapshot_id"
     }
 }
 

@@ -8,6 +8,7 @@ def search_with_history(
     history: list[tuple[str, str]],
     *,
     collection_name: str | None = None,
+    collection_names: list[str] | None = None,
 ) -> list[CodeChunk]:
     queries = [question]
 
@@ -34,6 +35,7 @@ def search_with_history(
         chunks = retriever.search(
             query,
             collection_name=collection_name,
+            collection_names=collection_names,
         )
         rankings.append(chunks)
 

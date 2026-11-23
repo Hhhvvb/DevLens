@@ -69,3 +69,28 @@ class SourceSnapshotStore:
             name=row[2],
             collection_name=row[3],
         )
+
+    def list_for_owner(
+        self,
+        owner_id: UUID,
+    ) -> list[SourceSnapshot]:
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            rows = connection.execute(
+                """
+                SELECT id, owner_id, name, collection_name
+                FROM source_snapshots
+                WHERE owner_id = ?
+                ORDER BY name ASC, id ASC
+                """,
+                (str(owner_id),),
+            ).fetchall()
+
+        return [
+            SourceSnapshot(
+                id=UUID(row[0]),
+                owner_id=UUID(row[1]),
+                name=row[2],
+                collection_name=row[3],
+            )
+            for row in rows
+        ]
