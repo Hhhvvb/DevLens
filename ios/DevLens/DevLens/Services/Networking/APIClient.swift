@@ -591,6 +591,27 @@ final class APIClient:
         )
     }
 
+    func listConversationSources(
+        conversationID: UUID
+    ) async throws -> [SourceSnapshotSummary] {
+        return try await sendJSONRequest(
+            path: "/v1/conversations/\(conversationID.uuidString)/sources",
+            method: "GET",
+            accessToken: requireAccessToken()
+        )
+    }
+
+    func addConversationSource(
+        conversationID: UUID,
+        sourceSnapshotID: UUID
+    ) async throws {
+        try await sendExpectingNoContent(
+            path: "/v1/conversations/\(conversationID.uuidString)/sources/\(sourceSnapshotID.uuidString)",
+            method: "PUT",
+            failureMessage: "无法添加源码，请稍后重试。"
+        )
+    }
+
     func listMessages(
         conversationID: UUID
     ) async throws -> [ConversationMessage] {

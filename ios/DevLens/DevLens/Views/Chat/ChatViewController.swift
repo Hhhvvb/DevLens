@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 final class ChatViewController:
     UIViewController,
@@ -38,6 +39,7 @@ final class ChatViewController:
     private var needsConversationSync = false
     private var isSyncingConversation = false
     private let currentUserID: UUID?
+    private let sourceAttachmentsViewModel = SourceAttachmentsViewModel()
 
     private lazy var messageRegistration = UICollectionView.CellRegistration<ChatMessageCell, ChatMessage> {
         [weak self] cell, _, message in
@@ -146,6 +148,9 @@ final class ChatViewController:
 
         messageInputView.onSend = { [weak self] text in
             self?.appendUserMessage(text)
+        }
+        messageInputView.onAddFiles = { [weak self] in
+            self?.showSourceFilePicker()
         }
 
         viewModel.onStateChanged = { [weak self] state in
@@ -1087,6 +1092,33 @@ final class ChatViewController:
                 #endif
             }
         }
+    }
+
+    private func showSourceFilePicker() {
+        view.endEditing(true)
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.data],
+            asCopy: true
+        )
+
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+
+        present(picker, animated: true)
+    }
+}
+
+extension ChatViewController: UIDocumentPickerDelegate {
+    func documentPicker(
+        _ controller: UIDocumentPickerViewController,
+        didPickDocumentsAt urls: [URL]
+    ) {
+        sourceAttachmentsViewModel.addFiles(urls)
+
+        messageInputView.displaySelectedFileCount(
+            sourceAttachmentsViewModel.pendingFileURLs.count
+        )
     }
 }
 

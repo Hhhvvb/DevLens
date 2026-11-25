@@ -4,8 +4,10 @@ import SwiftUI
 final class MessageInputView: UIView {
     private let textField = UITextField()
     private let sendButton = UIButton(type: .system)
+    private let addButton = UIButton(type: .system)
 
     var onSend: ((String) -> Void)?
+    var onAddFiles: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -18,6 +20,12 @@ final class MessageInputView: UIView {
             },
             for: .touchUpInside
         )
+        addButton.addAction(
+            UIAction { [weak self] _ in
+                self?.onAddFiles?()
+            },
+            for: .touchUpInside
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -26,6 +34,25 @@ final class MessageInputView: UIView {
 
     private func setupViews() {
         backgroundColor = .secondarySystemBackground
+
+        var configuration = UIButton.Configuration.tinted()
+        configuration.image = UIImage(systemName: "plus")
+        configuration.cornerStyle = .capsule
+        configuration.imagePadding = 4
+        configuration.baseForegroundColor = .label
+        configuration.baseBackgroundColor = .tertiarySystemFill
+
+        addButton.configuration = configuration
+        addButton.accessibilityLabel = "添加源码文件"
+
+        addButton.setContentHuggingPriority(
+            .required,
+            for: .horizontal
+        )
+        addButton.setContentCompressionResistancePriority(
+            .required,
+            for: .horizontal
+        )
 
         textField.placeholder = "输入关于代码的问题"
         textField.borderStyle = .roundedRect
@@ -42,7 +69,7 @@ final class MessageInputView: UIView {
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let stack = UIStackView(
-            arrangedSubviews: [textField, sendButton]
+            arrangedSubviews: [addButton, textField, sendButton]
         )
         stack.axis = .horizontal
         stack.spacing = 12
@@ -73,6 +100,12 @@ final class MessageInputView: UIView {
             ),
             sendButton.heightAnchor.constraint(
                 greaterThanOrEqualToConstant: 44
+            ),
+            addButton.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: 44
+            ),
+            addButton.heightAnchor.constraint(
+                equalToConstant: 44
             )
         ])
     }
@@ -90,6 +123,17 @@ final class MessageInputView: UIView {
 
     func setSending(_ isSending: Bool) {
         sendButton.isEnabled = !isSending
+    }
+
+    func displaySelectedFileCount(_ count: Int) {
+        guard var configuration = addButton.configuration else {
+            return
+        }
+
+        configuration.title = count > 0 ? "\(count)" : nil
+        addButton.configuration = configuration
+
+        addButton.accessibilityValue = count > 0 ? "\(count) 个待上传文件" : nil
     }
 }
 
