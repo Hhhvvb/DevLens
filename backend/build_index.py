@@ -5,6 +5,7 @@ from sentence_transformers import SentenceTransformer
 from argparse import ArgumentParser
 from uuid import uuid4
 from collections import deque
+from dataclasses import replace
 
 from repo_context import CodeChunk, load_code_chunks
 from source_archive import load_zip_code_chunks
@@ -19,6 +20,9 @@ def split_for_embedding(
     tokenizer,
     max_tokens: int,
 ) -> list[CodeChunk]:
+    if max_tokens <= 0:
+        raise ValueError("max_tokens 必须大于 0")
+
     pending = deque(chunks)
     result: list[CodeChunk] = []
 
@@ -37,26 +41,40 @@ def split_for_embedding(
 
         lines = chunk.content.split("\n")
 
-        if len(lines) <= 1:
-            raise ValueError(
-                f"单行源码过长：{chunk.path}:{chunk.start_line}"
+        if len(lines) > 1:
+            middle = len(lines) // 2
+
+            left = replace(
+                chunk,
+                end_line=chunk.start_line + middle - 1,
+                content="\n".join(lines[:middle]),
             )
+            right = replace(
+                chunk,
+                start_line=chunk.start_line + middle,
+                content="\n".join(lines[middle:]),
+            )
+        else:
+            if chunk.source_kind != "document":
+                raise ValueError(
+                    f"单行源码过长：{chunk.path}:{chunk.start_line}"
+                )
 
-        middle = len(lines) // 2
+            if len(chunk.content) <= 1:
+                raise ValueError(
+                    f"文件名或片段无法满足模型长度限制：{chunk.path}"
+                )
 
-        left = CodeChunk(
-            path=chunk.path,
-            start_line=chunk.start_line,
-            end_line=chunk.start_line + middle - 1,
-            content="\n".join(lines[:middle]),
-        )
+            middle = len(chunk.content) // 2
 
-        right = CodeChunk(
-            path=chunk.path,
-            start_line=chunk.start_line + middle,
-            end_line=chunk.end_line,
-            content="\n".join(lines[middle:]),
-        )
+            left = replace(
+                chunk,
+                content=chunk.content[:middle],
+            )
+            right = replace(
+                chunk,
+                content=chunk.content[middle:],
+            )
 
         pending.appendleft(right)
         pending.appendleft(left)
@@ -68,16 +86,18 @@ def build_index(
     collection_name: str,
     *,
     refresh_existing: bool = False,
+    model: SentenceTransformer | None = None,
 ) -> int:
     if not chunks:
         raise ValueError("没有源码片段，停止建立索引。")
 
-    print("正在加载 embedding 模型...")
+    if model is None:
+        print("正在加载 embedding 模型...")
 
-    model = SentenceTransformer(
-        "intfloat/multilingual-e5-small",
-        device="cpu",
-    )
+        model = SentenceTransformer(
+            "intfloat/multilingual-e5-small",
+            device="cpu",
+        )
 
     chunks = split_for_embedding(
         chunks,
@@ -90,8 +110,20 @@ def build_index(
     documents = []
     metadatas = []
 
-    for chunk in chunks:
-        chunk_id = f"{chunk.path}:{chunk.start_line}-{chunk.end_line}"
+    for index, chunk in enumerate(chunks):
+        if chunk.source_kind == "document":
+            page = (
+                chunk.page_number
+                if chunk.page_number is not None
+                else "none"
+            )
+
+            chunk_id = (
+                f"document:{chunk.path}:P{page}:"
+                f"{chunk.start_line}-{chunk.end_line}:{index}"
+            )
+        else:
+            chunk_id = f"{chunk.path}:{chunk.start_line}-{chunk.end_line}"
 
         text = f"passage: {chunk.path}\n{chunk.content}"
 
@@ -105,16 +137,21 @@ def build_index(
                 f"片段过长，需要重新切分：{chunk_id}"
             )
 
-        ids.append(chunk_id)
-        texts.append(text)
-        documents.append(chunk.content)
-        metadatas.append({
+        metadata = {
             "path": chunk.path,
             "start_line": chunk.start_line,
             "end_line": chunk.end_line,
-        })
+            "source_kind": chunk.source_kind,
+        }
 
-    print(f"正在生成 {len(chunks)} 个源码向量……")
+        if chunk.page_number is not None:
+            metadata["page_number"] = chunk.page_number
+
+        ids.append(chunk_id)
+        texts.append(text)
+        documents.append(chunk.content)
+        metadatas.append(metadata)
+
 
     vectors = model.encode(
         texts,

@@ -4,6 +4,7 @@ from sentence_transformers import SentenceTransformer, CrossEncoder
 from build_index import COLLECTION_NAME
 from repo_context import CodeChunk, search_code_chunks
 from hybrid_retrieval import fuse_rankings
+from collections import deque
 
 class CodeRetriever:
     def __init__(self, collection_name: str = COLLECTION_NAME):
@@ -111,24 +112,21 @@ class CodeRetriever:
         if not candidates:
             return []
 
-        pairs = []
+        pairs: list[tuple[str, str]] = []
+        candidate_ranges: list[tuple[int, int]] = []
 
         for chunk in candidates:
-            passage = f"{chunk.path}\n{chunk.content}"
+            start = len(pairs)
 
-            token_ids = self.reranker.tokenizer.encode(
-                question,
-                passage,
-                truncation=False,
+            passages = self._make_rerank_passages(
+                question=question,
+                chunk=chunk,
             )
 
-            if len(token_ids) > self.reranker.max_seq_length:
-                raise RuntimeError(
-                    "问题与源码片段合计过长，"
-                    "请缩短问题或调整源码分块。"
-                )
+            for passage in passages:
+                pairs.append((question, passage))
 
-            pairs.append((question, passage))
+            candidate_ranges.append((start, len(pairs)))
 
         scores = self.reranker.predict(
             pairs,
@@ -136,8 +134,15 @@ class CodeRetriever:
             show_progress_bar=False,
         )
 
+        best_scores: list[float] = []
+
+        for start, end in candidate_ranges:
+            best_scores.append(
+                float(max(scores[start:end]))
+            )
+
         ranked_results = sorted(
-            zip(candidates, scores),
+            zip(candidates, best_scores),
             key=lambda item: item[1],
             reverse=True,
         )
@@ -187,6 +192,8 @@ class CodeRetriever:
                     start_line=metadata["start_line"],
                     end_line=metadata["end_line"],
                     content=document,
+                    page_number=metadata.get("page_number"),
+                    source_kind=metadata.get("source_kind", "code"),
                 )
             )
 
@@ -206,6 +213,8 @@ class CodeRetriever:
                     start_line=metadata["start_line"],
                     end_line=metadata["end_line"],
                     content=document,
+                    page_number=metadata.get("page_number"),
+                    source_kind=metadata.get("source_kind", "code"),
                 )
             )
 
@@ -224,3 +233,47 @@ class CodeRetriever:
             [keyword_chunks, vector_chunks],
             top_k=merged_limit,
         )
+
+    def _make_rerank_passages(
+        self,
+        question: str,
+        chunk: CodeChunk,
+    ) -> list[str]:
+        pending = deque([chunk.content])
+        passages: list[str] = []
+
+        while pending:
+            content = pending.popleft()
+            passage = f"{chunk.path}\n{content}"
+
+            token_ids = self.reranker.tokenizer.encode(
+                question,
+                passage,
+                truncation=False,
+            )
+
+            if len(token_ids) <= self.reranker.max_seq_length:
+                passages.append(passage)
+
+                if len(passages) > 32:
+                    raise ValueError(
+                        "问题过长，片段需要过多次重排，请缩短问题。"
+                    )
+
+                continue
+
+            if len(content) <= 1:
+                raise ValueError(
+                    "问题或文件路径过长，无法为重排保留正文空间。"
+                )
+
+            middle = len(content) // 2
+            overlap = min(32, len(content) // 8)
+
+            left = content[:middle + overlap]
+            right = content[middle - overlap:]
+
+            pending.appendleft(right)
+            pending.appendleft(left)
+
+        return passages

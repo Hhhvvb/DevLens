@@ -12,7 +12,6 @@ MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_SOURCE_FILES = 1_000
 MAX_CHUNKS = 20_000
 
-SOURCE_SUFFIXES = {".swift", ".py", ".md"}
 SKIP_PARTS = {
     "__macosx", "__pycache__", "build", "deriveddata",
     "dist", "node_modules", "vendor", "venv",
@@ -74,8 +73,7 @@ def load_zip_code_chunks(archive_path: Path) -> list[CodeChunk]:
                 continue
 
             if (
-                path.suffix.lower() not in SOURCE_SUFFIXES
-                or entry.file_size > MAX_FILE_BYTES
+                entry.file_size > MAX_FILE_BYTES
             ):
                 continue
 
@@ -101,11 +99,19 @@ def load_zip_code_chunks(archive_path: Path) -> list[CodeChunk]:
             if source_files > MAX_SOURCE_FILES or source_bytes > MAX_SOURCE_BYTES:
                 raise ValueError("可索引源码的文件数或总大小超过限制。")
 
-            chunks.extend(split_code_file(path.as_posix(), content))
+            chunks.extend(split_code_file(
+                path.as_posix(),
+                content,
+                source_kind=(
+                    "document"
+                    if path.suffix.lower() in {".txt", ".text"}
+                    else "code"
+                ),
+            ))
             if len(chunks) > MAX_CHUNKS:
                 raise ValueError("源码片段数量超过限制。")
 
     if not chunks:
-        raise ValueError("ZIP 中没有可读取的 Swift、Python 或 Markdown 源码。")
+        raise ValueError("ZIP 中没有可读取的 UTF-8 源码或文本。")
 
     return chunks

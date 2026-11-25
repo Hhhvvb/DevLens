@@ -3,7 +3,7 @@ import json
 import asyncio
 
 from openai import APIError, APITimeoutError
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
 from llm_service import ( ask_question, stream_question, StreamAnswerError )
@@ -34,6 +34,9 @@ from avatar_service import MAX_AVATAR_UPLOAD_BYTES, prepare_avatar
 from friend_models import FriendSummary, IncomingFriendRequest
 from source_snapshot_store import SourceSnapshotStore
 from source_snapshot_models import SourceSnapshotSummary
+from source_import_store import SourceImportStore
+from source_import_models import SourceImportSnapshot
+from source_upload_service import ( SourceUploadTooLargeError, remove_source_upload, save_source_upload, )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -55,6 +58,11 @@ async def lifespan(app: FastAPI):
 
     app.state.source_snapshot_store = await run_in_threadpool(
         SourceSnapshotStore,
+        database_path,
+    )
+
+    app.state.source_import_store = await run_in_threadpool(
+        SourceImportStore,
         database_path,
     )
 
@@ -106,6 +114,7 @@ async def lifespan(app: FastAPI):
         del app.state.registration_service
         del app.state.email_verification_store
         del app.state.session_store
+        del app.state.source_import_store
 
 app = FastAPI(
     title="DevLens",
@@ -866,6 +875,64 @@ async def list_source_snapshots(
         for snapshot in snapshots
     ]
 
+@app.get(
+    "/v1/conversations/{conversation_id}/sources",
+    response_model=list[SourceSnapshotSummary],
+)
+async def list_conversation_sources(
+    conversation_id: UUID,
+    http_request: Request,
+    user: AuthUser = Depends(get_current_user),
+) -> list[SourceSnapshotSummary]:
+    store = http_request.app.state.conversation_store
+
+    try:
+        snapshots = await run_in_threadpool(
+            store.list_sources,
+            conversation_id,
+            user.id,
+        )
+    except PermissionError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
+
+    return [
+        SourceSnapshotSummary(
+            id=snapshot.id,
+            name=snapshot.name,
+        )
+        for snapshot in snapshots
+    ]
+
+@app.put(
+    "/v1/conversations/{conversation_id}/sources/{source_snapshot_id}",
+    status_code=204,
+)
+async def add_conversation_source(
+    conversation_id: UUID,
+    source_snapshot_id: UUID,
+    http_request: Request,
+    user: AuthUser = Depends(get_current_user),
+) -> Response:
+    store = http_request.app.state.conversation_store
+
+    try:
+        await run_in_threadpool(
+            store.add_source,
+            conversation_id,
+            source_snapshot_id,
+            user.id,
+        )
+    except PermissionError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
+
+    return Response(status_code=204)
+
 @app.post(
     "/v1/conversations",
     response_model=ConversationSummary,
@@ -1215,3 +1282,130 @@ async def get_conversation_active_generation(
             history=history,
         )
     )
+
+@app.post(
+    "/v1/conversations/{conversation_id}/source-imports",
+    response_model=SourceImportSnapshot,
+    status_code=202,
+)
+async def upload_conversation_source(
+    conversation_id: UUID,
+    request: Request,
+    file_name: str = Query(min_length=1, max_length=255),
+    user: AuthUser = Depends(get_current_user),
+) -> SourceImportSnapshot:
+    conversation_store = request.app.state.conversation_store
+    conversation = await run_in_threadpool(
+        conversation_store.get,
+        conversation_id,
+        user.id,
+    )
+
+    if conversation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="会话不存在或无权访问。",
+        )
+
+    file_name = file_name.strip()
+
+    if (
+        not file_name
+        or file_name in {".", ".."}
+        or "/" in file_name
+        or "\\" in file_name
+        or any(ord(character) < 32 for character in file_name)
+        or len(file_name.encode("utf-8")) > 240
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="文件名无效或过长。",
+        )
+
+    media_type = request.headers.get(
+        "content-type", ""
+    ).split(";", 1)[0].strip().lower()
+
+    if media_type != "application/octet-stream":
+        raise HTTPException(
+            status_code=415,
+            detail="请直接上传文件内容，类型为 application/octet-stream。",
+        )
+
+    store = request.app.state.source_import_store
+    import_id = uuid4()
+    file_path = (
+        store.database_path.parent
+        / "source_uploads"
+        / import_id.hex
+        / file_name
+    )
+
+    try:
+        content_sha256 = await save_source_upload(
+            request.stream(),
+            file_path,
+        )
+    except SourceUploadTooLargeError as error:
+        raise HTTPException(
+            status_code=413,
+            detail=str(error),
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error
+
+    try:
+        return await run_in_threadpool(
+            store.create,
+            import_id=import_id,
+            conversation_id=conversation_id,
+            owner_id=user.id,
+            file_name=file_name,
+            file_path=file_path,
+            content_sha256=content_sha256
+        )
+    except Exception:
+        await remove_source_upload(file_path)
+        raise
+
+@app.get(
+    "/v1/source-imports/{import_id}",
+    response_model=SourceImportSnapshot,
+)
+async def get_source_import(
+    import_id: UUID,
+    request: Request,
+    response: Response,
+    user: AuthUser = Depends(get_current_user),
+) -> SourceImportSnapshot:
+    store = request.app.state.source_import_store
+
+    snapshot = await run_in_threadpool(
+        store.get_for_owner,
+        import_id,
+        user.id
+    )
+
+    if snapshot is None:
+        raise HTTPException(
+            status_code=404,
+            detail="导入任务不存在或无权访问。",
+        )
+
+    conversation = await run_in_threadpool(
+        request.app.state.conversation_store.get,
+        snapshot.conversation_id,
+        user.id,
+    )
+
+    if conversation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="会话不存在或无权访问。",
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+    return snapshot

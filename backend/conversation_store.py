@@ -661,7 +661,7 @@ class ConversationStore:
 
             owner = connection.execute(
                 """
-                SELECT c.source_snapshot_id
+                SELECT c.id
                 FROM conversations AS c
                 JOIN conversation_members AS m ON m.conversation_id = c.id
                 WHERE c.id = ?
@@ -673,9 +673,6 @@ class ConversationStore:
 
             if owner is None:
                 raise PermissionError("会话不存在或无权邀请。")
-
-            if owner[0] is not None:
-                raise ValueError("绑定源码版本的会话目前仅供所有者使用。")
 
             if inviter == recipient:
                 raise ValueError("不能邀请自己。")

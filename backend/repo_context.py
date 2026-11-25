@@ -2,6 +2,7 @@ import re
 
 from pathlib import Path
 from dataclasses import dataclass
+from typing import Literal
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -17,11 +18,25 @@ class CodeChunk:
     start_line: int
     end_line: int
     content: str
+    page_number: int | None = None
+    source_kind: Literal["code", "document"] = "code"
 
 def build_repo_context(chunks: list[CodeChunk]) -> str:
     sections: list[str] = []
 
     for chunk in chunks:
+        if chunk.source_kind == "document":
+            location = chunk.path
+
+            if chunk.page_number is not None:
+                location += f":P{chunk.page_number}"
+
+            sections.append(
+                f"文档：{location}\n"
+                f"```text\n{chunk.content}\n```"
+            )
+            continue
+
         numbered_lines: list[str] = []
 
         for number, line in enumerate(
@@ -39,7 +54,13 @@ def build_repo_context(chunks: list[CodeChunk]) -> str:
 
     return "\n\n".join(sections)
 
-def split_code_file(path: str, content: str) -> list[CodeChunk]:
+def split_code_file(
+    path: str,
+    content: str,
+    *,
+    page_number: int | None = None,
+    source_kind: Literal["code", "document"] = "code",
+) -> list[CodeChunk]:
     lines = content.splitlines()
     chunks: list[CodeChunk] = []
     chunk_size = 40
@@ -54,6 +75,8 @@ def split_code_file(path: str, content: str) -> list[CodeChunk]:
                 start_line=start + 1,
                 end_line=end,
                 content="\n".join(lines[start:end]),
+                page_number=page_number,
+                source_kind=source_kind,
             )
         )
 
