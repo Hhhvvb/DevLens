@@ -10,6 +10,7 @@ class GenerationInput(BaseModel):
     author_id: UUID | None = None
     collection_name: str | None = None
     collection_names: list[str] | None = None
+    source_import_ids: list[UUID] = Field(default_factory=list)
 
 class GenerationState(str, Enum):
     queued = "queued"

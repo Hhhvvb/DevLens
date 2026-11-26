@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from source_import_models import ( SourceImportSnapshot, SourceImportState, )
 from conversation_store import ConversationStore
 
+class SourceImportConflictError(Exception):
+    pass
+
 @dataclass(frozen=True)
 class SourceImportJob:
     snapshot: SourceImportSnapshot
@@ -112,6 +115,67 @@ class SourceImportStore:
             connection.commit()
 
         return snapshot
+
+    def create_or_get(
+        self,
+        *,
+        import_id: UUID,
+        conversation_id: UUID,
+        owner_id: UUID,
+        file_name: str,
+        file_path: Path,
+        content_sha256: str,
+    ) -> tuple[SourceImportSnapshot, bool]:
+        try:
+            snapshot = self.create(
+                import_id=import_id,
+                conversation_id=conversation_id,
+                owner_id=owner_id,
+                file_name=file_name,
+                file_path=file_path,
+                content_sha256=content_sha256,
+            )
+
+            return snapshot, True
+
+        except sqlite3.IntegrityError as error:
+            with closing(
+                sqlite3.connect(self.database_path)
+            ) as connection:
+                connection.row_factory = sqlite3.Row
+
+                row = connection.execute(
+                    """
+                    SELECT
+                        conversation_id,
+                        owner_id,
+                        file_name,
+                        content_sha256,
+                        snapshot_json
+                    FROM source_imports
+                    WHERE id = ?
+                    """,
+                    (str(import_id),),
+                ).fetchone()
+
+            if row is None:
+                raise
+
+            if (
+                row["conversation_id"] != str(conversation_id)
+                or row["owner_id"] != str(owner_id)
+                or row["file_name"] != file_name
+                or row["content_sha256"] != content_sha256
+            ):
+                raise SourceImportConflictError(
+                    "同一上传标识已用于其他文件或会话，请重新选择文件。"
+                ) from error
+
+            snapshot = SourceImportSnapshot.model_validate_json(
+                row["snapshot_json"]
+            )
+
+            return snapshot, False
 
     def get_for_owner(
         self,

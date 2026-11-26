@@ -33,6 +33,10 @@ class ConversationMemberSummary(BaseModel):
 class MarkConversationReadRequest(BaseModel):
     sequence: int = Field(ge=0)
 
+class MessageAttachment(BaseModel):
+    import_id: UUID
+    file_name: str
+
 class ConversationMessage(BaseModel):
     id: UUID
     conversation_id: UUID
@@ -41,6 +45,7 @@ class ConversationMessage(BaseModel):
     author_id: UUID | None = None
 
     text: str = ""
+    attachments: list[MessageAttachment] = Field(default_factory=list)
     source_chunks: list[CodeChunk] = Field(
         default_factory=list,
     )

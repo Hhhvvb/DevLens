@@ -17,7 +17,7 @@ from retrieval_service import search_with_history
 from pathlib import Path
 from uuid import UUID, uuid4
 from generation_models import ( GenerationInput, GenerationSnapshot, GenerationState, )
-from generation_store import ( GenerationConflictError, GenerationStore, )
+from generation_store import ( GenerationConflictError, GenerationStore, GenerationAttachmentError, )
 from conversation_models import ( ConversationMemberSummary, ConversationListItem, MarkConversationReadRequest, IncomingConversationInvitation, CreateConversationInvitationRequest, CreateConversationRequest, ConversationSummary, ConversationMessage, )
 from conversation_store import ConversationStore
 from user_store import UserStore
@@ -34,7 +34,7 @@ from avatar_service import MAX_AVATAR_UPLOAD_BYTES, prepare_avatar
 from friend_models import FriendSummary, IncomingFriendRequest
 from source_snapshot_store import SourceSnapshotStore
 from source_snapshot_models import SourceSnapshotSummary
-from source_import_store import SourceImportStore
+from source_import_store import ( SourceImportStore, SourceImportConflictError, )
 from source_import_models import SourceImportSnapshot
 from source_upload_service import ( SourceUploadTooLargeError, remove_source_upload, save_source_upload, )
 
@@ -138,6 +138,7 @@ class AskRequest(BaseModel):
 class CreateGenerationRequest(AskRequest):
     conversation_id: UUID
     request_id: UUID
+    source_import_ids: list[UUID] = Field(default_factory=list)
 
 class ConversationGenerationRecovery(BaseModel):
     snapshot: GenerationSnapshot
@@ -733,6 +734,7 @@ async def create_generation(
         history=history,
         author_id=user.id,
         collection_names=collection_names,
+        source_import_ids=list(dict.fromkeys(request.source_import_ids)),
     )
 
     snapshot = GenerationSnapshot(
@@ -754,6 +756,8 @@ async def create_generation(
             status_code=409,
             detail=str(error),
         ) from error
+    except GenerationAttachmentError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 @app.post(
     "/v1/generations/{generation_id}/stop",
@@ -1280,6 +1284,7 @@ async def get_conversation_active_generation(
             request_id=snapshot.id,
             question=task_input.question,
             history=history,
+            source_import_ids=task_input.source_import_ids,
         )
     )
 
@@ -1292,6 +1297,7 @@ async def upload_conversation_source(
     conversation_id: UUID,
     request: Request,
     file_name: str = Query(min_length=1, max_length=255),
+    request_id: UUID | None = Query(default=None),
     user: AuthUser = Depends(get_current_user),
 ) -> SourceImportSnapshot:
     conversation_store = request.app.state.conversation_store
@@ -1333,11 +1339,13 @@ async def upload_conversation_source(
         )
 
     store = request.app.state.source_import_store
-    import_id = uuid4()
+    import_id = request_id if request_id is not None else uuid4()
+    upload_folder = uuid4().hex
+
     file_path = (
         store.database_path.parent
         / "source_uploads"
-        / import_id.hex
+        / upload_folder
         / file_name
     )
 
@@ -1358,8 +1366,8 @@ async def upload_conversation_source(
         ) from error
 
     try:
-        return await run_in_threadpool(
-            store.create,
+        snapshot, created = await run_in_threadpool(
+            store.create_or_get,
             import_id=import_id,
             conversation_id=conversation_id,
             owner_id=user.id,
@@ -1367,9 +1375,29 @@ async def upload_conversation_source(
             file_path=file_path,
             content_sha256=content_sha256
         )
-    except Exception:
+    except SourceImportConflictError as error:
         await remove_source_upload(file_path)
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        ) from error
+    except Exception:
+        existing = await run_in_threadpool(
+            store.get_for_owner,
+            import_id,
+            user.id,
+        )
+
+        if existing is None:
+            await remove_source_upload(file_path)
+
         raise
+
+    if not created:
+        await remove_source_upload(file_path)
+
+    return snapshot
 
 @app.get(
     "/v1/source-imports/{import_id}",
