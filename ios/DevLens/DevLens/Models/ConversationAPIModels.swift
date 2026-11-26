@@ -74,6 +74,7 @@ nonisolated struct ConversationMessage: Decodable, Identifiable {
     let isExcludedFromContext: Bool
     let createdAt: Date
     let authorID: UUID?
+    let attachments: [MessageAttachment]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -86,6 +87,7 @@ nonisolated struct ConversationMessage: Decodable, Identifiable {
         case isExcludedFromContext = "is_excluded_from_context"
         case createdAt = "created_at"
         case authorID = "author_id"
+        case attachments
     }
 }
 
@@ -97,7 +99,8 @@ extension ConversationMessage {
             text: text,
             sourceChunks: sourceChunks,
             statusText: statusText,
-            authorID: authorID
+            authorID: authorID,
+            attachments: attachments
         )
 
         message.isExcludedFromContext = isExcludedFromContext

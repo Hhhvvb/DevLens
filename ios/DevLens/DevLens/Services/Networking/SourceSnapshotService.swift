@@ -12,4 +12,14 @@ protocol SourceSnapshotService {
         conversationID: UUID,
         sourceSnapshotID: UUID
     ) async throws
+
+    func uploadSourceFile(
+        conversationID: UUID,
+        requestID: UUID,
+        fileURL: URL
+    ) async throws -> SourceImportSnapshot
+
+    func getSourceImport(
+        id: UUID
+    ) async throws -> SourceImportSnapshot
 }

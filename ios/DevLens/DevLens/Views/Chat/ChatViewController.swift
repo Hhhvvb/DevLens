@@ -39,7 +39,10 @@ final class ChatViewController:
     private var needsConversationSync = false
     private var isSyncingConversation = false
     private let currentUserID: UUID?
-    private let sourceAttachmentsViewModel = SourceAttachmentsViewModel()
+    private let sourceAttachmentsViewModel: SourceAttachmentsViewModel
+    private let sourceService: any ConversationService & SourceSnapshotService
+    private var sourceImportTask: Task<Void, Never>?
+    private var sourceImportErrorMessage: String?
 
     private lazy var messageRegistration = UICollectionView.CellRegistration<ChatMessageCell, ChatMessage> {
         [weak self] cell, _, message in
@@ -60,10 +63,15 @@ final class ChatViewController:
 
     init(
         conversation: Conversation = Conversation(),
-        apiClient: any GenerationService & ConversationService,
+        apiClient: any GenerationService & ConversationService & SourceSnapshotService,
         currentUserID: UUID? = nil
     ) {
         self.conversation = conversation
+        self.sourceAttachmentsViewModel = SourceAttachmentsViewModel(
+            importTasks: (conversation.sourceImports ?? []).filter {
+                $0.conversationID == conversation.id
+            }
+        )
         self.currentUserID = currentUserID
         self.activeReplyID = conversation.activeGeneration?.answerMessageID
         self.viewModel = GenerationViewModel(apiClient: apiClient)
@@ -81,6 +89,8 @@ final class ChatViewController:
             frame: .zero,
             collectionViewLayout: layout
         )
+
+        self.sourceService = apiClient
 
         super.init(nibName: nil, bundle: nil)
 
@@ -153,6 +163,12 @@ final class ChatViewController:
             self?.showSourceFilePicker()
         }
 
+        sourceAttachmentsViewModel.onChange = { [weak self] in
+            self?.sourceAttachmentsDidChange()
+        }
+
+        renderSourceAttachments()
+
         viewModel.onStateChanged = { [weak self] state in
             self?.receiveState(state)
         }
@@ -198,6 +214,7 @@ final class ChatViewController:
         loadMemberNamesIfNeeded()
         requestConversationSync()
         reportReadPositionIfNeeded()
+        resumeSourceImportProgressIfNeeded()
 
         guard conversation.activeGeneration != nil,
               !viewModel.state.isLoading else {
@@ -219,6 +236,10 @@ final class ChatViewController:
 
         followLatestIfNeeded()
         updateLatestButtonVisibility()
+    }
+
+    deinit {
+        sourceImportTask?.cancel()
     }
 
     func collectionView(
@@ -288,13 +309,13 @@ final class ChatViewController:
             messageInputView.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
             messageInputView.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
             messageInputView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-            messageInputView.heightAnchor.constraint(equalToConstant: 80)
         ])
     }
 
     private func appendUserMessage(_ rawText: String) {
         guard !isPreparingGeneration,
               !isSyncingConversation,
+              !sourceImportBlocksSending,
               conversation.activeGeneration == nil else {
             return
         }
@@ -331,10 +352,15 @@ final class ChatViewController:
 
         let firstNewIndex = messages.count
 
+        let attachments = sourceAttachmentsViewModel.readyAttachments(
+            excluding: usedSourceImportIDs
+        )
+
         let question = ChatMessage(
             role: .user,
             text: text,
-            authorID: currentUserID
+            authorID: currentUserID,
+            attachments: attachments
         )
 
         let reply = ChatMessage(
@@ -347,7 +373,8 @@ final class ChatViewController:
             conversationID: conversation.id,
             requestID: UUID(),
             question: text,
-            history: history
+            history: history,
+            sourceImportIDs: attachments.isEmpty ? nil : attachments.map(\.importID)
         )
 
         conversation.activeGeneration = ActiveGeneration(
@@ -374,7 +401,7 @@ final class ChatViewController:
 
         UIView.performWithoutAnimation {
             collectionView.insertItems(at: [questionPath, replyPath])
-
+            renderSourceAttachments()
             collectionView.layoutIfNeeded()
             scrollToLatest()
         }
@@ -687,7 +714,8 @@ final class ChatViewController:
             id: snapshot.questionMessageID,
             role: .user,
             text: question.text,
-            authorID: question.authorID
+            authorID: question.authorID,
+            attachments: question.attachments
         )
         messages[questionIndex].sequence = question.sequence
 
@@ -820,6 +848,15 @@ final class ChatViewController:
                         messages[index].isExcludedFromContext = true
                     }
                 }
+
+                if let questionIndex = messages.firstIndex(
+                    where: { $0.id == active.questionMessageID }
+                ) {
+                    messages[questionIndex].attachments = nil
+                    collectionView.reconfigureItems(
+                        at: [IndexPath(item: questionIndex, section: 0)]
+                    )
+                }
             }
 
             conversation.activeGeneration = nil
@@ -850,7 +887,9 @@ final class ChatViewController:
     private func updateGenerationControls() {
         let hasActiveGeneration = conversation.activeGeneration != nil
 
-        messageInputView.setSending(isSyncingConversation || isPreparingGeneration || hasActiveGeneration)
+        messageInputView.setSending(isSyncingConversation || isPreparingGeneration || hasActiveGeneration || sourceImportBlocksSending)
+
+        messageInputView.setAddingFilesEnabled(sourceImportTask == nil)
 
         let button = generationButton
 
@@ -943,7 +982,9 @@ final class ChatViewController:
     @objc private func appDidBecomeActive() {
         if isPageVisible {
             requestConversationSync()
+            resumeSourceImportProgressIfNeeded()
         }
+
         guard isPageVisible,
               conversation.activeGeneration != nil,
               !viewModel.state.isLoading else {
@@ -1003,6 +1044,7 @@ final class ChatViewController:
 
                 if messages != latestMessages {
                     messages = latestMessages
+                    renderSourceAttachments()
                     collectionView.reloadData()
                     collectionView.layoutIfNeeded()
                     followLatestIfNeeded()
@@ -1095,6 +1137,10 @@ final class ChatViewController:
     }
 
     private func showSourceFilePicker() {
+        guard sourceImportTask == nil else {
+            return
+        }
+
         view.endEditing(true)
 
         let picker = UIDocumentPickerViewController(
@@ -1107,6 +1153,142 @@ final class ChatViewController:
 
         present(picker, animated: true)
     }
+
+    private var usedSourceImportIDs: Set<UUID> {
+        Set(messages.flatMap { message in
+            (message.attachments ?? []).map(\.importID)
+        })
+    }
+
+    private func renderSourceAttachments() {
+        messageInputView.displayAttachments(
+            sourceAttachmentsViewModel.displayItems(excluding: usedSourceImportIDs)
+        )
+
+        messageInputView.displaySelectedFileCount(
+            sourceAttachmentsViewModel.pendingFileURLs.count
+        )
+
+        updateGenerationControls()
+    }
+
+    private var sourceImportBlocksSending: Bool {
+        sourceImportTask != nil
+        || sourceAttachmentsViewModel.isUploading
+        || !sourceAttachmentsViewModel.pendingFileURLs.isEmpty
+        || sourceAttachmentsViewModel.hasUnfinishedImports
+    }
+
+    private func startSourceImports(uploadPending: Bool = true) {
+        guard sourceImportTask == nil else {
+            return
+        }
+
+        let attachments = sourceAttachmentsViewModel
+        let hasFilesToUpload = uploadPending && !attachments.pendingFileURLs.isEmpty
+
+        guard hasFilesToUpload || attachments.hasUnfinishedImports else {
+            return
+        }
+
+        let service = sourceService
+        let currentConversation = conversation
+        sourceImportErrorMessage = nil
+
+        sourceImportTask = Task { [weak self] in
+            defer {
+                self?.sourceImportTask = nil
+                self?.updateGenerationControls()
+            }
+
+            do {
+                if hasFilesToUpload {
+                    try await attachments.uploadPendingFiles(
+                        conversation: currentConversation,
+                        service: service
+                    )
+                }
+
+                try await attachments.waitForImports(service: service)
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.sourceImportErrorMessage = error.localizedDescription
+                self?.presentSourceImportErrorIfNeeded()
+            }
+        }
+
+        updateGenerationControls()
+    }
+
+    private func resumeSourceImportProgressIfNeeded() {
+        if sourceImportErrorMessage != nil {
+            presentSourceImportErrorIfNeeded()
+        } else {
+            startSourceImports(uploadPending: false)
+        }
+    }
+
+    private func presentSourceImportErrorIfNeeded() {
+        guard let message = sourceImportErrorMessage,
+              isPageVisible,
+              UIApplication.shared.applicationState == .active,
+              presentedViewController == nil else {
+            return
+        }
+
+        sourceImportErrorMessage = nil
+
+        let hasPendingFiles = !sourceAttachmentsViewModel.pendingFileURLs.isEmpty
+
+        let alert = UIAlertController(
+            title: "文件处理未完成",
+            message: message,
+            preferredStyle: .alert
+        )
+
+        alert.addAction(
+            UIAlertAction(
+                title: hasPendingFiles ? "重试上传" : "重新连接",
+                style: .default
+            ) { [weak self] _ in
+                self?.startSourceImports()
+            }
+        )
+
+        if hasPendingFiles {
+            alert.addAction(
+                UIAlertAction(
+                    title: "移除待上传项",
+                    style: .destructive
+                ) { [weak self] _ in
+                    self?.sourceAttachmentsViewModel.discardPendingFiles()
+                    self?.startSourceImports(uploadPending: false)
+                }
+            )
+        }
+
+        alert.addAction(
+            UIAlertAction(title: "稍后", style: .cancel) { [weak self] _ in
+                self?.sourceImportErrorMessage = message
+            }
+        )
+
+        present(alert, animated: true)
+    }
+
+    private func sourceAttachmentsDidChange() {
+        renderSourceAttachments()
+
+        let snapshots = sourceAttachmentsViewModel.importTasks
+
+        guard (conversation.sourceImports ?? []) != snapshots else {
+            return
+        }
+
+        conversation.sourceImports = snapshots
+        persistMessages(force: true)
+    }
 }
 
 extension ChatViewController: UIDocumentPickerDelegate {
@@ -1116,9 +1298,9 @@ extension ChatViewController: UIDocumentPickerDelegate {
     ) {
         sourceAttachmentsViewModel.addFiles(urls)
 
-        messageInputView.displaySelectedFileCount(
-            sourceAttachmentsViewModel.pendingFileURLs.count
-        )
+        controller.dismiss(animated: true) { [weak self] in
+            self?.startSourceImports()
+        }
     }
 }
 

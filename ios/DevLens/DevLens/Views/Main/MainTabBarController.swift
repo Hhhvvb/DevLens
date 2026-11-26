@@ -2,7 +2,7 @@ import UIKit
 
 final class MainTabBarController: UITabBarController {
     private let user: AuthUser
-    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService
+    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService
     private let profileService: any ProfileService
     private let friendService: any FriendService
     private let signOut: @MainActor () async throws -> Void
@@ -10,7 +10,7 @@ final class MainTabBarController: UITabBarController {
 
     init(
         user: AuthUser,
-        conversationService: any ConversationService & GenerationService & ConversationInvitationService,
+        conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService,
         profileService: any ProfileService,
         friendService: any FriendService,
         signOut: @escaping @MainActor () async throws -> Void

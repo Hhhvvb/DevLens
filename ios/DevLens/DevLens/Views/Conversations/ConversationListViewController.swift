@@ -5,7 +5,7 @@ final class ConversationListViewController: UITableViewController {
     private var store: ConversationStore?
     private var isCreating = false
     private var saveTask: Task<Void, Never>?
-    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService
+    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService
     private var pendingConversation: Conversation?
     private var serverOnlyConversationIDs: Set<UUID> = []
     private var isOpeningConversation = false
@@ -18,7 +18,7 @@ final class ConversationListViewController: UITableViewController {
 
     init(
         userID: UUID,
-        conversationService: any ConversationService & GenerationService & ConversationInvitationService,
+        conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService,
         friendService: any FriendService
     ) {
         self.userID = userID
@@ -678,7 +678,10 @@ final class ConversationListViewController: UITableViewController {
             conversationID: conversation.id
         )
 
-        var restored = conversation
+        var restored = conversations.first(
+            where: { $0.id == conversation.id }
+        ) ?? conversation
+
         restored.messages = messages
 
         restored.activeGeneration = nil

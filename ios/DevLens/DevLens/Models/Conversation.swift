@@ -8,6 +8,7 @@ nonisolated struct Conversation: Identifiable, Codable {
     var messages: [ChatMessage]
     var activeGeneration: ActiveGeneration?
     var sourceSnapshotID: UUID?
+    var sourceImports: [SourceImportSnapshot]?
 
     init(
         id: UUID = UUID(),
@@ -15,7 +16,8 @@ nonisolated struct Conversation: Identifiable, Codable {
         createdAt: Date = Date(),
         messages: [ChatMessage] = [],
         activeGeneration: ActiveGeneration? = nil,
-        sourceSnapshotID: UUID? = nil
+        sourceSnapshotID: UUID? = nil,
+        sourceImports: [SourceImportSnapshot]? = nil
     ) {
         self.id = id
         self.title = title
@@ -24,5 +26,6 @@ nonisolated struct Conversation: Identifiable, Codable {
         self.messages = messages
         self.activeGeneration = activeGeneration
         self.sourceSnapshotID = sourceSnapshotID
+        self.sourceImports = sourceImports
     }
 }

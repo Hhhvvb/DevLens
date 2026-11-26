@@ -8,6 +8,8 @@ final class ChatMessageContentView: UIView {
     private var representedMessageID: UUID?
     private let sourceButton = UIButton(type: .system)
     private let statusLabel = UILabel()
+    private let attachmentStack = UIStackView()
+    private var displayedAttachments: [MessageAttachment] = []
 
     var onShowSources: (() -> Void)?
 
@@ -31,6 +33,10 @@ final class ChatMessageContentView: UIView {
         statusLabel.isHidden = true
 
         stackView.addArrangedSubview(statusLabel)
+        attachmentStack.axis = .vertical
+        attachmentStack.spacing = 6
+        attachmentStack.isHidden = true
+        stackView.addArrangedSubview(attachmentStack)
 
         var configuration = UIButton.Configuration.plain()
         configuration.contentInsets = NSDirectionalEdgeInsets(
@@ -66,6 +72,7 @@ final class ChatMessageContentView: UIView {
 
     func configure(with message: ChatMessage, isOwnMessage: Bool = false, authorNickname: String? = nil) {
         let alignment: NSTextAlignment = isOwnMessage ? .right : .left
+        showAttachments(message.attachments ?? [], isOwnMessage: isOwnMessage)
 
         switch message.role {
         case .user:
@@ -131,9 +138,46 @@ final class ChatMessageContentView: UIView {
         }
 
         newBodyView.isHidden = message.text.isEmpty
-        stackView.insertArrangedSubview(newBodyView, at: 1)
+        stackView.insertArrangedSubview(newBodyView, at: 2)
         bodyView = newBodyView
         representedMessageID = message.id
+    }
+
+    private func showAttachments(
+        _ attachments: [MessageAttachment],
+        isOwnMessage: Bool
+    ) {
+        attachmentStack.alignment = isOwnMessage ? .trailing : .leading
+
+        guard attachments != displayedAttachments else { return }
+        displayedAttachments = attachments
+
+        for card in attachmentStack.arrangedSubviews {
+            card.removeFromSuperview()
+        }
+
+        for attachment in attachments {
+            let card = SourceAttachmentCardView(
+                item: SourceAttachmentItem(
+                    id: attachment.importID.uuidString,
+                    fileName: attachment.fileName,
+                    statusText: "会话资料",
+                    style: .ready
+                )
+            )
+            attachmentStack.addArrangedSubview(card)
+
+            let width = card.widthAnchor.constraint(equalToConstant: 200)
+            width.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                width,
+                card.widthAnchor.constraint(
+                    lessThanOrEqualTo: attachmentStack.widthAnchor
+                )
+            ])
+        }
+
+        attachmentStack.isHidden = attachments.isEmpty
     }
 
     required init?(coder: NSCoder) {
