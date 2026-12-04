@@ -17,3 +17,4 @@ class SourceImportSnapshot(BaseModel):
     state: SourceImportState = SourceImportState.queued
     source_snapshot_id: UUID | None = None
     error_message: str | None = None
+    github_url: str | None = None

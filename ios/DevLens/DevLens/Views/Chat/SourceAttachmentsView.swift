@@ -4,6 +4,7 @@ final class SourceAttachmentsView: UIView {
     private let scrollView = UIScrollView()
     private let cards = UIStackView()
     private var items: [SourceAttachmentItem] = []
+    var onDismissFailedAttachment: ((String) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -50,9 +51,12 @@ final class SourceAttachmentsView: UIView {
         }
 
         for item in items {
-            let card = SourceAttachmentCardView(item: item)
+            let card = SourceAttachmentCardView(item: item) { [weak self] in
+                self?.onDismissFailedAttachment?(item.id)
+            }
             cards.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalToConstant: 200).isActive = true
+            let width: CGFloat = item.style == .failed ? 232: 200
+            card.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
 
         isHidden = items.isEmpty
@@ -60,7 +64,7 @@ final class SourceAttachmentsView: UIView {
 }
 
 final class SourceAttachmentCardView: UIView {
-    init(item: SourceAttachmentItem) {
+    init(item: SourceAttachmentItem, onDismiss: (() -> Void)? = nil) {
         super.init(frame: .zero)
 
         let symbol: String
@@ -104,6 +108,27 @@ final class SourceAttachmentCardView: UIView {
         let row = UIStackView(arrangedSubviews: [icon, labels])
         row.alignment = .center
         row.spacing = 8
+
+        if item.style == .failed, let onDismiss {
+            let closeButton = UIButton(type: .system)
+            var configuration = UIButton.Configuration.plain()
+            configuration.image = UIImage(systemName: "xmark")
+            configuration.baseForegroundColor = .secondaryLabel
+            closeButton.configuration = configuration
+            closeButton.accessibilityLabel = "关闭 \(item.fileName) 的失败提示"
+
+            closeButton.addAction(
+                UIAction { _ in onDismiss() },
+                for: .touchUpInside
+            )
+            row.addArrangedSubview(closeButton)
+
+            NSLayoutConstraint.activate([
+                closeButton.widthAnchor.constraint(equalToConstant: 44),
+                closeButton.heightAnchor.constraint(equalToConstant: 44)
+            ])
+        }
+
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
 

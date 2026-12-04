@@ -714,6 +714,19 @@ final class APIClient:
         }
     }
 
+    func createGitHubImport(
+        conversationID: UUID,
+        request: CreateGitHubImportRequest
+    ) async throws -> SourceImportSnapshot {
+        let body = try JSONEncoder().encode(request)
+        return try await sendJSONRequest(
+            path: "/v1/conversations/\(conversationID.uuidString)/github-imports",
+            method: "POST",
+            body: body,
+            accessToken: requireAccessToken()
+        )
+    }
+
     func getSourceImport(
         id: UUID
     ) async throws -> SourceImportSnapshot {

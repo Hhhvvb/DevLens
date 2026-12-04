@@ -15,7 +15,7 @@ class SourceImportConflictError(Exception):
 class SourceImportJob:
     snapshot: SourceImportSnapshot
     owner_id: UUID
-    file_path: Path
+    file_path: Path | None
 
 class SourceImportStore:
     def __init__(self, database_path: Path):
@@ -70,13 +70,18 @@ class SourceImportStore:
         conversation_id: UUID,
         owner_id: UUID,
         file_name: str,
-        file_path: Path,
-        content_sha256: str,
+        file_path: Path | None = None,
+        content_sha256: str = "",
+        github_url: str | None = None,
     ) -> SourceImportSnapshot:
+        if (file_path is None) == (github_url is None):
+            raise ValueError("任务必须指定上传文件或 GitHub 链接其中一种。")
+
         snapshot = SourceImportSnapshot(
             id=import_id,
             conversation_id=conversation_id,
             file_name=file_name,
+            github_url=github_url
         )
 
         created_at = datetime.now(timezone.utc).isoformat()
@@ -104,7 +109,7 @@ class SourceImportStore:
                     str(snapshot.conversation_id),
                     str(owner_id),
                     snapshot.file_name,
-                    str(file_path),
+                    str(file_path) if file_path is not None else "",
                     content_sha256,
                     snapshot.state.value,
                     snapshot.model_dump_json(),
@@ -123,8 +128,9 @@ class SourceImportStore:
         conversation_id: UUID,
         owner_id: UUID,
         file_name: str,
-        file_path: Path,
-        content_sha256: str,
+        file_path: Path | None = None,
+        content_sha256: str = "",
+        github_url: str | None = None,
     ) -> tuple[SourceImportSnapshot, bool]:
         try:
             snapshot = self.create(
@@ -134,6 +140,7 @@ class SourceImportStore:
                 file_name=file_name,
                 file_path=file_path,
                 content_sha256=content_sha256,
+                github_url=github_url,
             )
 
             return snapshot, True
@@ -161,19 +168,20 @@ class SourceImportStore:
             if row is None:
                 raise
 
+            snapshot = SourceImportSnapshot.model_validate_json(
+                row["snapshot_json"]
+            )
+
             if (
                 row["conversation_id"] != str(conversation_id)
                 or row["owner_id"] != str(owner_id)
                 or row["file_name"] != file_name
                 or row["content_sha256"] != content_sha256
+                or snapshot.github_url != github_url
             ):
                 raise SourceImportConflictError(
                     "同一上传标识已用于其他文件或会话，请重新选择文件。"
                 ) from error
-
-            snapshot = SourceImportSnapshot.model_validate_json(
-                row["snapshot_json"]
-            )
 
             return snapshot, False
 
@@ -228,7 +236,7 @@ class SourceImportStore:
             job = SourceImportJob(
                 snapshot=snapshot,
                 owner_id=UUID(row["owner_id"]),
-                file_path=Path(row["file_path"]),
+                file_path=Path(row["file_path"]) if row["file_path"] else None,
             )
 
             connection.execute(

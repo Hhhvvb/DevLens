@@ -162,6 +162,12 @@ final class ChatViewController:
         messageInputView.onAddFiles = { [weak self] in
             self?.showSourceFilePicker()
         }
+        messageInputView.onAddGitHub = { [weak self] in
+            self?.showGitHubImportPrompt()
+        }
+        messageInputView.onDismissFailedAttachment = { [weak self] cardID in
+            self?.sourceAttachmentsViewModel.dismissFailedImport(cardID: cardID)
+        }
 
         sourceAttachmentsViewModel.onChange = { [weak self] in
             self?.sourceAttachmentsDidChange()
@@ -1136,6 +1142,37 @@ final class ChatViewController:
         }
     }
 
+    private func showGitHubImportPrompt() {
+        guard sourceImportTask == nil,
+              sourceAttachmentsViewModel.pendingGitHubImport == nil else {
+            return
+        }
+
+        view.endEditing(true)
+        let alert = UIAlertController(
+            title: "导入 GitHub 仓库",
+            message: "粘贴公开仓库的首页地址。",
+            preferredStyle: .alert
+        )
+
+        alert.addTextField { field in
+            field.placeholder = "https://github.com/owner/repo"
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(
+            UIAlertAction(title: "导入", style: .default) { [weak self, weak alert] _ in
+                guard let self, let text = alert?.textFields?.first?.text else { return }
+
+                self.sourceAttachmentsViewModel.addGitHubLink(text)
+                self.startSourceImports()
+            }
+        )
+        present(alert, animated: true)
+    }
+
     private func showSourceFilePicker() {
         guard sourceImportTask == nil else {
             return
@@ -1175,7 +1212,7 @@ final class ChatViewController:
     private var sourceImportBlocksSending: Bool {
         sourceImportTask != nil
         || sourceAttachmentsViewModel.isUploading
-        || !sourceAttachmentsViewModel.pendingFileURLs.isEmpty
+        || sourceAttachmentsViewModel.hasPendingSources
         || sourceAttachmentsViewModel.hasUnfinishedImports
     }
 
@@ -1185,9 +1222,9 @@ final class ChatViewController:
         }
 
         let attachments = sourceAttachmentsViewModel
-        let hasFilesToUpload = uploadPending && !attachments.pendingFileURLs.isEmpty
+        let hasPendingSources = uploadPending && attachments.hasPendingSources
 
-        guard hasFilesToUpload || attachments.hasUnfinishedImports else {
+        guard hasPendingSources || attachments.hasUnfinishedImports else {
             return
         }
 
@@ -1202,8 +1239,8 @@ final class ChatViewController:
             }
 
             do {
-                if hasFilesToUpload {
-                    try await attachments.uploadPendingFiles(
+                if hasPendingSources {
+                    try await attachments.submitPendingSources(
                         conversation: currentConversation,
                         service: service
                     )
@@ -1239,7 +1276,7 @@ final class ChatViewController:
 
         sourceImportErrorMessage = nil
 
-        let hasPendingFiles = !sourceAttachmentsViewModel.pendingFileURLs.isEmpty
+        let hasPendingSources = sourceAttachmentsViewModel.hasPendingSources
 
         let alert = UIAlertController(
             title: "文件处理未完成",
@@ -1249,20 +1286,20 @@ final class ChatViewController:
 
         alert.addAction(
             UIAlertAction(
-                title: hasPendingFiles ? "重试上传" : "重新连接",
+                title: hasPendingSources ? "重试提交" : "重新连接",
                 style: .default
             ) { [weak self] _ in
                 self?.startSourceImports()
             }
         )
 
-        if hasPendingFiles {
+        if hasPendingSources {
             alert.addAction(
                 UIAlertAction(
-                    title: "移除待上传项",
+                    title: "移除待提交项",
                     style: .destructive
                 ) { [weak self] _ in
-                    self?.sourceAttachmentsViewModel.discardPendingFiles()
+                    self?.sourceAttachmentsViewModel.discardPendingSources()
                     self?.startSourceImports(uploadPending: false)
                 }
             )

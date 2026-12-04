@@ -37,6 +37,7 @@ from source_snapshot_models import SourceSnapshotSummary
 from source_import_store import ( SourceImportStore, SourceImportConflictError, )
 from source_import_models import SourceImportSnapshot
 from source_upload_service import ( SourceUploadTooLargeError, remove_source_upload, save_source_upload, )
+from github_source import parse_repository_url
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -150,6 +151,10 @@ class AskResponse(BaseModel):
 
 class SendFriendRequest(BaseModel):
     email: EmailStr
+
+class CreateGitHubImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=240)
+    request_id: UUID
 
 def prepare_history(
     request: AskRequest,
@@ -1396,6 +1401,46 @@ async def upload_conversation_source(
 
     if not created:
         await remove_source_upload(file_path)
+
+    return snapshot
+
+@app.post(
+    "/v1/conversations/{conversation_id}/github-imports",
+    response_model=SourceImportSnapshot,
+    status_code=202,
+)
+async def create_github_import(
+    conversation_id: UUID,
+    body: CreateGitHubImportRequest,
+    request: Request,
+    user: AuthUser = Depends(get_current_user),
+) -> SourceImportSnapshot:
+    conversation = await run_in_threadpool(
+        request.app.state.conversation_store.get,
+        conversation_id,
+        user.id,
+    )
+
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+
+    try:
+        owner, repo = parse_repository_url(body.url)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    name = f"{owner}/{repo}"
+    try:
+        snapshot, _ = await run_in_threadpool(
+            request.app.state.source_import_store.create_or_get,
+            import_id=body.request_id,
+            conversation_id=conversation_id,
+            owner_id=user.id,
+            file_name=name,
+            github_url=f"https://github.com/{name}",
+        )
+    except SourceImportConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
     return snapshot
 

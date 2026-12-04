@@ -7,6 +7,11 @@ final class SourceAttachmentsViewModel {
     private(set) var isUploading = false
     private(set) var uploadingFileURL: URL?
     private var uploadRequestIDs: [URL: UUID] = [:]
+    private(set) var pendingGitHubImport: CreateGitHubImportRequest?
+
+    var hasPendingSources: Bool {
+        !pendingFileURLs.isEmpty || pendingGitHubImport != nil
+    }
 
     var uploadingFileName: String? {
         uploadingFileURL?.lastPathComponent
@@ -34,11 +39,19 @@ final class SourceAttachmentsViewModel {
         onChange?()
     }
 
-    func uploadPendingFiles(
+    func addGitHubLink(_ rawURL: String) {
+        let url = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty, pendingGitHubImport == nil else { return }
+
+        pendingGitHubImport = CreateGitHubImportRequest(url: url, requestID: UUID())
+        onChange?()
+    }
+
+    func submitPendingSources(
         conversation: Conversation,
         service: any SourceSnapshotService & ConversationService
     ) async throws {
-        guard !isUploading, !pendingFileURLs.isEmpty else {
+        guard !isUploading, hasPendingSources else {
             return
         }
 
@@ -65,6 +78,21 @@ final class SourceAttachmentsViewModel {
         }
 
         try Task.checkCancellation()
+
+        if let request = pendingGitHubImport {
+            let snapshot = try await service.createGitHubImport(
+                conversationID: conversation.id,
+                request: request
+            )
+            guard snapshot.id == request.requestID,
+                  snapshot.conversationID == conversation.id else {
+                throw APIError.invalidResponse
+            }
+
+            importTasks.append(snapshot)
+            pendingGitHubImport = nil
+            onChange?()
+        }
 
         let files = pendingFileURLs
 
@@ -196,16 +224,40 @@ final class SourceAttachmentsViewModel {
             )
         }
 
-        return pendingItems + taskItems
+        let linkItems: [SourceAttachmentItem]
+        if let request = pendingGitHubImport {
+            linkItems = [
+                SourceAttachmentItem(
+                    id: request.requestID.uuidString,
+                    fileName: request.url,
+                    statusText: isUploading ? "正在提交..." : "待提交",
+                    style: isUploading ? .working : .pending
+                )
+            ]
+        } else {
+            linkItems = []
+        }
+
+        return pendingItems + taskItems + linkItems
     }
 
-    func discardPendingFiles() {
+    func dismissFailedImport(cardID: String) {
+        guard let index = importTasks.firstIndex(where: {
+            $0.state == .failed && "import:\($0.id.uuidString)" == cardID
+        }) else { return }
+
+        importTasks.remove(at: index)
+        onChange?()
+    }
+
+    func discardPendingSources() {
         guard !isUploading else {
             return
         }
 
         pendingFileURLs.removeAll()
         uploadRequestIDs.removeAll()
+        pendingGitHubImport = nil
         onChange?()
     }
 }

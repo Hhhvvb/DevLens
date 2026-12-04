@@ -3,7 +3,10 @@ from uuid import uuid4
 
 import chromadb
 from sentence_transformers import SentenceTransformer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from github_source import download_repository_zip, resolve_public_repository
 from build_index import build_index
 from source_import_models import SourceImportSnapshot, SourceImportState
 from source_import_parser import SourceImportParser
@@ -24,7 +27,16 @@ class SourceImportService:
         index_built = False
 
         try:
-            chunks = self.parser.parse_chunks(job.file_path)
+            if job.snapshot.github_url is not None:
+                revision = resolve_public_repository(job.snapshot.github_url)
+                with TemporaryDirectory() as folder:
+                    archive_path = Path(folder) / "repository.zip"
+                    download_repository_zip(revision, archive_path)
+                    chunks = self.parser.parse_chunks(archive_path)
+            else:
+                if job.file_path is None:
+                    raise ValueError("导入任务缺少上传文件。")
+                chunks = self.parser.parse_chunks(job.file_path)
 
             saved = store.save_progress(
                 job.snapshot.id,

@@ -10,6 +10,12 @@ final class MessageInputView: UIView {
 
     var onSend: ((String) -> Void)?
     var onAddFiles: (() -> Void)?
+    var onAddGitHub: (() -> Void)?
+    var onDismissFailedAttachment: ((String) -> Void)? {
+        didSet {
+            sourceAttachmentsView.onDismissFailedAttachment = onDismissFailedAttachment
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -28,12 +34,15 @@ final class MessageInputView: UIView {
             },
             for: .touchUpInside
         )
-        addButton.addAction(
-            UIAction { [weak self] _ in
+        addButton.menu = UIMenu(children: [
+            UIAction(title: "上传文件", image: UIImage(systemName: "doc")) { [weak self] _ in
                 self?.onAddFiles?()
             },
-            for: .touchUpInside
-        )
+            UIAction(title: "导入 GitHub 仓库", image: UIImage(systemName: "link")) { [weak self] _ in
+                self?.onAddGitHub?()
+            }
+        ])
+        addButton.showsMenuAsPrimaryAction = true
     }
 
     required init?(coder: NSCoder) {
@@ -49,7 +58,7 @@ final class MessageInputView: UIView {
         addStyle.baseForegroundColor = .systemIndigo
         addStyle.baseBackgroundColor = .systemIndigo
         addButton.configuration = addStyle
-        addButton.accessibilityLabel = "添加文件"
+        addButton.accessibilityLabel = "添加资源"
 
         textField.placeholder = "问问 Devlens"
         textField.borderStyle = .none

@@ -22,4 +22,9 @@ protocol SourceSnapshotService {
     func getSourceImport(
         id: UUID
     ) async throws -> SourceImportSnapshot
+
+    func createGitHubImport(
+        conversationID: UUID,
+        request: CreateGitHubImportRequest
+    ) async throws -> SourceImportSnapshot
 }

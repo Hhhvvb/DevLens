@@ -29,3 +29,13 @@ nonisolated struct SourceImportSnapshot: Codable, Identifiable, Equatable {
         case errorMessage = "error_message"
     }
 }
+
+nonisolated struct CreateGitHubImportRequest: Encodable {
+    let url: String
+    let requestID: UUID
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case requestID = "request_id"
+    }
+}

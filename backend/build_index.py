@@ -6,7 +6,10 @@ from argparse import ArgumentParser
 from uuid import uuid4
 from collections import deque
 from dataclasses import replace
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
+from github_source import download_repository_zip, resolve_public_repository
 from repo_context import CodeChunk, load_code_chunks
 from source_archive import load_zip_code_chunks
 from source_snapshot_store import SourceSnapshot, SourceSnapshotStore
@@ -203,7 +206,9 @@ def build_index(
 
 def main() -> None:
     parser = ArgumentParser(description="为 DevLens 源码建立索引")
-    parser.add_argument("--zip", type=Path, help="要索引的本地 ZIP 文件")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--zip", type=Path, help="要索引的本地 ZIP 文件")
+    inputs.add_argument("--github", help="公开 GitHub 仓库的首页地址")
     parser.add_argument("--owner-email", help="登记源码版本的 DevLens 账号邮箱")
     args = parser.parse_args()
 
@@ -211,14 +216,14 @@ def main() -> None:
     owner = None
 
     if args.owner_email is not None:
-        if args.zip is None:
-            parser.error("--owner-email 需要和 --zip 一起使用。")
+        if args.zip is None and args.github is None:
+            parser.error("--owner-email 需要和 --zip 或 --github。")
 
         owner = UserStore(database_path).get_by_email(args.owner_email)
         if owner is None:
             parser.error("找不到该邮箱对应的 DevLens 账号。")
 
-    if args.zip is None:
+    if args.zip is None and args.github is None:
         collection_name = COLLECTION_NAME
         count = build_index(
             load_code_chunks(),
@@ -226,20 +231,39 @@ def main() -> None:
             refresh_existing=True,
         )
     else:
-        snapshot_id = uuid4()
-        collection_name = f"zip-{uuid4().hex}"
-        count = build_index(
-            load_zip_code_chunks(args.zip),
-            collection_name,
-        )
+        try:
+            if args.github is not None:
+                revision = resolve_public_repository(args.github)
+                print(
+                    f"仓库：{revision.owner}/{revision.repo}，"
+                    f"分支：{revision.default_branch}，提交：{revision.commit_sha}",
+                    flush=True,
+                )
+                with TemporaryDirectory() as folder:
+                    archive_path = Path(folder) / "repository.zip"
+                    download_repository_zip(revision, archive_path)
+                    chunks = load_zip_code_chunks(archive_path)
+
+                source_name = (
+                    f"{revision.owner}/{revision.repo}@{revision.commit_sha[:12]}"
+                )
+                collection_name = f"github-{uuid4().hex}"
+            else:
+                chunks = load_zip_code_chunks(args.zip)
+                source_name = args.zip.stem
+                collection_name = f"zip-{uuid4().hex}"
+        except (ValueError, OSError, BadZipFile) as error:
+            parser.error(str(error))
+
+        count = build_index(chunks, collection_name)
 
         if owner is not None:
-            store = SourceSnapshotStore(database_path)
-            store.register_ready(
+            snapshot_id = uuid4()
+            SourceSnapshotStore(database_path).register_ready(
                 SourceSnapshot(
                     id=snapshot_id,
                     owner_id=owner.id,
-                    name=args.zip.stem,
+                    name=source_name,
                     collection_name=collection_name,
                 )
             )
