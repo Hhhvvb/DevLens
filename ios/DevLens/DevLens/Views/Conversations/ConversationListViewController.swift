@@ -5,7 +5,7 @@ final class ConversationListViewController: UITableViewController {
     private var store: ConversationStore?
     private var isCreating = false
     private var saveTask: Task<Void, Never>?
-    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService
+    private let conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService
     private var pendingConversation: Conversation?
     private var serverOnlyConversationIDs: Set<UUID> = []
     private var isOpeningConversation = false
@@ -18,7 +18,7 @@ final class ConversationListViewController: UITableViewController {
 
     init(
         userID: UUID,
-        conversationService: any ConversationService & GenerationService & ConversationInvitationService,
+        conversationService: any ConversationService & GenerationService & ConversationInvitationService & SourceSnapshotService,
         friendService: any FriendService
     ) {
         self.userID = userID
@@ -137,11 +137,13 @@ final class ConversationListViewController: UITableViewController {
             let summary = try await conversationService.createConversation(
                 CreateConversationRequest(
                     id: pending.id,
-                    title: pending.title
+                    title: pending.title,
+                    sourceSnapshotID: pending.sourceSnapshotID
                 )
             )
 
-            guard summary.id == pending.id else {
+            guard summary.id == pending.id,
+                  summary.sourceSnapshotID == pending.sourceSnapshotID else {
                 throw APIError.invalidResponse
             }
 
@@ -164,7 +166,8 @@ final class ConversationListViewController: UITableViewController {
                 var created = Conversation(
                     id: summary.id,
                     title: summary.title,
-                    createdAt: summary.createdAt
+                    createdAt: summary.createdAt,
+                    sourceSnapshotID: summary.sourceSnapshotID
                 )
 
                 created.updatedAt = summary.updatedAt
@@ -477,13 +480,15 @@ final class ConversationListViewController: UITableViewController {
             for summary in summaries {
                 if let index = conversations.firstIndex(where: { $0.id == summary.id }) {
                     conversations[index].updatedAt = max(conversations[index].updatedAt, summary.updatedAt)
+                    conversations[index].sourceSnapshotID = summary.sourceSnapshotID
                     continue
                 }
 
                 var conversation = Conversation(
                     id: summary.id,
                     title: summary.title,
-                    createdAt: summary.createdAt
+                    createdAt: summary.createdAt,
+                    sourceSnapshotID: summary.sourceSnapshotID
                 )
 
                 conversation.updatedAt = summary.updatedAt
@@ -673,7 +678,10 @@ final class ConversationListViewController: UITableViewController {
             conversationID: conversation.id
         )
 
-        var restored = conversation
+        var restored = conversations.first(
+            where: { $0.id == conversation.id }
+        ) ?? conversation
+
         restored.messages = messages
 
         restored.activeGeneration = nil

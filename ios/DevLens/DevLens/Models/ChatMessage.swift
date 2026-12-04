@@ -5,6 +5,16 @@ nonisolated enum ChatRole: String, Codable {
     case assistant
 }
 
+nonisolated struct MessageAttachment: Codable, Equatable {
+    let importID: UUID
+    let fileName: String
+
+    enum CodingKeys: String, CodingKey {
+        case importID = "import_id"
+        case fileName = "file_name"
+    }
+}
+
 nonisolated struct ChatMessage: Identifiable, Codable, Equatable {
     let id: UUID
     let role: ChatRole
@@ -14,6 +24,7 @@ nonisolated struct ChatMessage: Identifiable, Codable, Equatable {
     var statusText: String?
     var isExcludedFromContext: Bool?
     var sequence: Int?
+    var attachments: [MessageAttachment]?
 
     init(
         id: UUID = UUID(),
@@ -21,7 +32,8 @@ nonisolated struct ChatMessage: Identifiable, Codable, Equatable {
         text: String,
         sourceChunks: [SourceChunk] = [],
         statusText: String? = nil,
-        authorID: UUID? = nil
+        authorID: UUID? = nil,
+        attachments: [MessageAttachment]? = nil
     ) {
         self.id = id
         self.role = role
@@ -29,5 +41,6 @@ nonisolated struct ChatMessage: Identifiable, Codable, Equatable {
         self.sourceChunks = sourceChunks
         self.statusText = statusText
         self.authorID = authorID
+        self.attachments = attachments
     }
 }

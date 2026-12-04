@@ -49,12 +49,14 @@ nonisolated struct CreateGenerationRequest: Codable {
     let requestID: UUID
     let question: String
     let history: [HistoryMessage]
+    var sourceImportIDs: [UUID]? = nil
 
     enum CodingKeys: String, CodingKey {
         case conversationID = "conversation_id"
         case requestID = "request_id"
         case question
         case history
+        case sourceImportIDs = "source_import_ids"
     }
 }
 

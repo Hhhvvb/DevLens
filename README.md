@@ -2,21 +2,25 @@
 
 **在同一个 AI 会话里结对读代码。**
 
-DevLens 是一个 iOS 源码问答工具。排查接口时，你可以先让 AI 找相关实现，再点开源码核对。想让队友一起看，就邀请对方加入原会话。队友看到前面的问答和源码片段后，可以直接从自己关心的地方继续问。
+DevLens 是一个 iOS 源码问答工具。你可以在会话里导入公开 GitHub 仓库，或上传源码和文档，让 AI 找到相关实现，再点开来源核对。想让队友一起看，就邀请对方加入原会话。队友可以查看已有问答和引用，并接着提问。
 
 [体验示例](#体验示例) · [项目功能](#项目功能) · [工作原理](#工作原理) · [快速开始](#快速开始) · [项目结构](#项目结构)
 
 ## 体验示例
 
-一个人先确认空白输入会返回什么状态码，另一个人接着问错误提示。两个人共享同一段讨论，也都能打开前一轮回答的来源。
+以 Python HTTP 客户端 HTTPX 为例。先导入仓库，问客户端遇到 HTTP 302 时的默认行为，再邀请好友在原会话里追问怎样只为一次请求开启跳转。 [示例仓库 encode/httpx](https://github.com/encode/httpx)
 
-| 一个人先问 | 打开源码核对 | 队友在原会话追问 |
+| 导入 GitHub 仓库 | 一个人先问 | 打开源码片段 |
 | :---: | :---: | :---: |
-| <img src="docs/images/01-chat.png" width="240" alt="DevLens 回答空白问题会返回 422，并提供查看来源按钮"> | <img src="docs/images/02-source.png" width="240" alt="源码片段页显示 backend/main.py 的文件路径、原始行号和 /v1/echo 的空白输入校验"> | <img src="docs/images/03-shared.png" width="240" alt="共享会话中成员接着追问，DevLens 说明本轮源码片段不足以确认答案"> |
+| [<img src="docs/images/httpx-01-import.png" width="240" alt="在会话内粘贴 encode/httpx 的 GitHub 仓库地址">](docs/images/httpx-01-import.png) | [<img src="docs/images/httpx-02-chat.png" width="240" alt="消息附有 HTTPX 仓库卡片，回答下方可查看本轮来源">](docs/images/httpx-02-chat.png) | [<img src="docs/images/httpx-03-source.png" width="240" alt="源码详情显示 httpx/_client.py 的路径和原始行号">](docs/images/httpx-03-source.png) |
 
-1. **把问题问到具体接口。**「`/v1/ask` 收到只含空白字符的 `question` 时，会返回什么状态码？」AI 回答 `422`，给出文件和行号。
-2. **点开「查看来源」。** 回答下方可以打开这一轮检索到的多个片段。截图里打开的是 `backend/main.py` 中 `/v1/echo` 的校验片段。[第一轮回答引用的 `/v1/ask` 校验代码](backend/main.py#L523-L529)
-3. **让队友顺着上一个问题追问。**「那这个分支返回的错误提示是什么？」这次检索只找到了 `/v1/ask` 的开头，模型在会话里说明了缺失的源码。两个人仍可打开前一轮的来源核对。
+| 邀请好友加入 | 好友接受邀请 | 好友在原会话追问 |
+| :---: | :---: | :---: |
+| [<img src="docs/images/httpx-04-invite.png" width="240" alt="会话所有者确认邀请好友，并看到共享历史消息和引用源码的提示">](docs/images/httpx-04-invite.png) | [<img src="docs/images/httpx-05-accept.png" width="240" alt="好友在会话邀请列表中可接受或拒绝邀请">](docs/images/httpx-05-accept.png) | [<img src="docs/images/httpx-06-follow-up.png" width="240" alt="好友视角中，追问如何只让一次 GET 请求跟随跳转，DevLens 给出调用示例和来源">](docs/images/httpx-06-follow-up.png) |
+
+1. **导入仓库。** 在聊天输入区点「+ → 导入 GitHub 仓库」，粘贴仓库首页地址，等资料卡片显示「已加入会话」。
+2. **问一个具体问题。**「用 `httpx.Client()` 创建客户端后，调用 `client.get()` 遇到 HTTP 302，默认会自动跳转吗？」点「查看来源」可打开本轮检索到的文件片段。示例中的回答也指出了构造函数的默认值定义未被检索到。
+3. **在原会话里继续问。** 点聊天页右上角的邀请按钮，选择好友。好友在「会话 → 会话邀请」接受后，追问「如果只想让刚才那一次 GET 请求自动跳转，应该怎么写？」DevLens 给出 `client.get(url, follow_redirects=True)`，并说明这个参数只影响本次请求。
 
 [用两个账号体验共享会话](docs/DEVELOPMENT.md#体验共享会话)
 
@@ -25,18 +29,20 @@ DevLens 是一个 iOS 源码问答工具。排查接口时，你可以先让 AI 
 [![DevLens 功能导图，包含共享会话、源码问答、流式回答、账号与好友](docs/images/devlens-features.png)](docs/images/devlens-features.png)
 
 - **共享会话**。会话所有者可以邀请好友。接受邀请后，好友可以查看已有问答和参考源码，也可以继续提问。App 在前台同步会话变更和未读数。
-- **源码问答**。来源页保留当轮提供给模型的具体代码，即使多个片段来自同一个文件，也能分别按原始行号查看。
+- **导入会话资料**。可从输入区导入公开 GitHub 仓库，或多选上传本地文件。后端异步解析并建立索引，App 显示导入状态，并在提问消息下展示新加入的资料卡片。
+- **源码与文档问答**。来源页保留当轮提供给模型的片段。源码显示文件路径和原始行号，带页码的文档可按页定位。
 - **流式回答**。聊天页逐步显示 Markdown 和代码块，支持复制代码或中途停止。离开 App 时，运行中的后端 worker 可以继续生成，重新进入会话就能看到最新进度。
 
 ## 工作原理
 
 [![DevLens 工作原理图，两位成员通过 FastAPI 同步问答，生成 worker 从 SQLite 领取任务、从 Chroma 检索源码并调用 DeepSeek](docs/images/devlens-architecture.png)](docs/images/devlens-architecture.png)
 
-1. **创建任务。** UIKit 客户端把问题和会话历史提交给 `/v1/generations`。FastAPI 检查会话访问权限，再把任务和消息持久化到 SQLite。同一个请求可以用原 `request_id` 重试。[生成入口](backend/main.py#L661)
-2. **检索并生成。** worker 领取任务，用当前问题和最近的历史问题辅助检索。检索结合关键词与向量相似度，用 RRF 合并候选，再用 CrossEncoder 重排。命中的代码片段连同对话上下文交给 DeepSeek，worker 持续保存回答进度。[生成流程](backend/generation_worker.py) · [检索实现](backend/code_retriever.py) · [历史问题如何参与检索](backend/retrieval_service.py)
-3. **让成员看见同一份进展。** 聊天页可以订阅生成任务的 SSE 快照，重连后收到最新版本。共享会话通过另一条 SSE 通道通知成员客户端有更新，客户端再从服务端读取消息。[任务快照](backend/main.py#L749) · [会话更新](backend/main.py#L993)
+1. **准备会话资料。** FastAPI 登记上传或 GitHub 导入任务。文件导入 worker 读取本地上传的文件，或下载公开仓库默认分支的指定提交，解析和切分后将片段及向量写入 Chroma，并把索引关联到会话。 [文件导入](backend/source_import_service.py)
+2. **创建生成任务。** UIKit 客户端把问题和会话历史提交给 `/v1/generations`。FastAPI 检查会话访问权限，确定该会话使用的索引，再把任务和消息持久化到 SQLite。同一个请求可以用原 `request_id` 重试。 [生成入口](backend/main.py#L683)
+3. **检索并生成。** 生成 worker 用当前问题和最近的历史问题辅助检索。检索结合关键词与向量相似度，用 RRF 合并候选，再用 CrossEncoder 重排。命中的片段连同对话上下文交给 DeepSeek，worker 持续保存回答进度。 [生成流程](backend/generation_worker.py) · [检索实现](backend/code_retriever.py) · [历史问题如何参与检索](backend/retrieval_service.py)
+4. **同步问答进度。** 聊天页可以订阅生成任务的 SSE 快照，重连后收到最新版本。共享会话通过另一条 SSE 通道通知成员客户端有更新，客户端再从服务端读取消息。 [任务快照](backend/main.py#L795) · [会话更新](backend/main.py#L1120)
 
-**当前范围。** 默认索引 DevLens 自身的三份源码。检索在本地运行，命中的源码和对话上下文会发送给 DeepSeek。来源页显示当轮给模型的片段，回答中的引用需要人工核对。[索引配置](backend/repo_context.py#L8-L12) · [模型上下文](backend/llm_service.py#L23)
+检索在本地运行，命中的源码或文档片段会连同问题和对话上下文发送给 DeepSeek。 [模型上下文](backend/llm_service.py#L23)
 
 ## 快速开始
 
@@ -61,14 +67,15 @@ DEEPSEEK_API_KEY=你的密钥
 
 ### 2. 建立源码索引并启动服务
 
-以下四条命令均在 `backend/` 下运行。新开终端后，先执行 `source .venv/bin/activate`。
+以下命令均在 `backend/` 下运行。新开终端后，先执行 `source .venv/bin/activate`。
 
 | 顺序 | 命令 | 就绪标志 |
 | --- | --- | --- |
 | 1. Chroma | `chroma run --path .chroma --host 127.0.0.1 --port 8001` | 保持终端运行 |
 | 2. 建索引 | `python build_index.py` | 输出索引片段数量后退出 |
-| 3. API | `python -m uvicorn main:app --reload --env-file .env --host 127.0.0.1 --port 8000` | 出现 `Application startup complete` |
+| 3. API | `python -m uvicorn main:app --reload --env-file .env --host 0.0.0.0 --port 8000` | 出现 `Application startup complete` |
 | 4. 生成 worker | `python generation_worker.py` | 出现「后台执行器已就绪」 |
+| 5. 文件导入 worker | `python source_import_worker.py` | 出现「文件导入执行器已就绪」 |
 
 建索引的终端可以接着运行 API。Chroma、API 和 worker 各自保持运行。打开 [健康检查](http://127.0.0.1:8000/health)，确认返回 `"status": "ok"`。
 
@@ -77,9 +84,9 @@ DEEPSEEK_API_KEY=你的密钥
 1. 首次注册时，用 Homebrew 安装 Mailpit（`brew install mailpit`），在独立终端运行 `mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025`。已有验证账号可以直接登录。
 2. 用 Xcode 打开 `ios/DevLens/DevLens.xcodeproj`，选择 iPhone 模拟器，按 `⌘R`。
 3. 在登录页点「创建账号」，提交后打开 [Mailpit 收件箱](http://127.0.0.1:8025) 复制验证 Token。回到 App 验证邮箱，然后登录。
-4. 在「会话」点「新建」，输入[示例问题](#体验示例)。看到回答后点「查看来源」，打开任一个片段可看到文件路径和原始行号。
+4. 在「会话」点「新建」，按[体验示例](#体验示例)导入 `encode/httpx`。导入完成后发送示例问题，看到回答后点「查看来源」，打开片段核对文件路径和原始行号。
 
-如果回答一直排队，先检查 worker 是否已就绪。用 iPhone 真机时，按 [真机配置](docs/DEVELOPMENT.md#iphone-真机) 调整 API 监听地址和 App 配置。
+如果 Mailpit 收件箱无法打开，先确认 `mailpit` 命令仍在运行，再从 Mac 浏览器打开收件箱。如果导入或回答一直排队，分别查看文件导入 worker 或生成 worker 的终端。用 iPhone 真机时，按开发指南调整 API 监听地址和 App 配置。 [真机配置](docs/DEVELOPMENT.md#iphone-真机)
 
 ## 项目结构
 
@@ -97,18 +104,25 @@ DevLens/
 │   ├── conversation_store.py  # 会话、成员、邀请与已读位置
 │   ├── generation_store.py    # 持久化生成任务和会话消息
 │   ├── generation_worker.py   # 执行任务并保存生成进度
+│   ├── source_import_worker.py  # 领取文件和 GitHub 导入任务
+│   ├── source_import_service.py  # 解析资料、建索引并关联会话
 │   ├── build_index.py         # 构建 Chroma 源码索引
 │   ├── code_retriever.py      # 混合检索与重排
 │   ├── llm_service.py         # 构造上下文并调用 DeepSeek
 │   └── tests/
 └── docs/
     ├── DEVELOPMENT.md        # 本地开发与接口指南
-    └── images/                # Demo 的 iOS 模拟器截图
+    └── images/                # iOS 模拟器截图与项目示意图
 ```
 
 [开发指南](docs/DEVELOPMENT.md)包含双账号演示、真机配置、索引更新、后端接口和测试。服务启动后也可以查看 [FastAPI 接口文档](http://127.0.0.1:8000/docs)。
 
 ## 已完成功能
+
+### 会话资料导入
+
+- **导入公开 GitHub 仓库。** 从「+」菜单粘贴仓库首页地址。后台按导入时解析到的提交下载源码并建立索引，完成后显示「已加入会话」。
+- **上传本地文件。** 支持多个源码文件、UTF-8 文本、ZIP，以及 PDF、图片和部分 Office 文档。文档使用 Docling 提取文字，PDF 和图片支持 OCR。导入完成后，新资料会在提问消息下显示，也可供同一会话后续检索。 [文件解析](backend/source_import_parser.py) · [文档解析](backend/document_parser.py)
 
 ### 聊天与源码阅读
 
@@ -130,7 +144,7 @@ DevLens/
 
 ## 当前代码库问答范围
 
-默认索引覆盖 DevLens 仓库里的这三份源码。完整列表定义在 [`SOURCE_FILES`](backend/repo_context.py#L8-L12)。
+默认索引用于尚未导入资料的会话，覆盖 DevLens 仓库里的三份源码。会话导入资料后，问答会检索该会话已关联的资料索引。 [`SOURCE_FILES`](backend/repo_context.py#L9-L13)
 
 - [`backend/main.py`](backend/main.py)
 - [`ios/DevLens/DevLens/Services/Networking/APIClient.swift`](ios/DevLens/DevLens/Services/Networking/APIClient.swift)
@@ -138,11 +152,11 @@ DevLens/
 
 ### 分块与检索
 
-源码按最多 **40 行**切成片段，相邻片段重叠 **8 行**，保留文件路径和原始行号。`intfloat/multilingual-e5-small` 在本地 CPU 生成向量，源码与向量保存在本地 Chroma 的 `backend/.chroma`。向量模型和重排模型在首次使用时下载。[分块实现](backend/repo_context.py#L42) · [建索引脚本](backend/build_index.py)
+源码先按最多 **40 行**切分，相邻片段重叠 **8 行**，过长的片段按模型输入限制继续拆分。源码保留文件路径和原始行号，文档片段保留文件名及可用页码。`intfloat/multilingual-e5-small` 在本地 CPU 生成向量，片段和向量保存在 Chroma 的 `backend/.chroma`。向量模型和重排模型在首次使用时下载。 [分块实现](backend/repo_context.py#L57) · [建索引脚本](backend/build_index.py)
 
-1. 对单个查询，关键词检索和向量检索各取最多 **6 个候选**。关键词排序按词项重合计数。
-2. 用 RRF 合并并去重，最多保留 **12 个候选**，再用 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` 重排。
-3. 最终最多 **3 个源码片段**与问题和对话上下文一同交给 DeepSeek。多轮问答会额外选取最多两个不同的近期历史问题，合并这些查询的结果后再确定最终片段。
+1. 对单个查询，每个索引的关键词检索和向量检索默认各取最多 **6 个候选**。关键词排序按词项重合计数。
+2. 用 RRF 合并各索引的候选，再用 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` 重排。
+3. 最终最多 **3 个片段**与问题和对话上下文一同交给 DeepSeek。多轮问答会额外选取最多两个不同的近期历史问题，合并这些查询的结果后再确定最终片段。
 
 [混合检索](backend/code_retriever.py) · [历史问题如何参与检索](backend/retrieval_service.py)
 
@@ -150,4 +164,4 @@ DevLens/
 
 「查看来源」显示当轮实际提供给模型的片段。同一文件可以出现多次，每个片段都有自己的行号范围。结果可能漏检或排序不准，回答中的引用需要结合源码核对。检索结果为空时，后端直接返回说明，省去模型调用。[生成与提示词](backend/llm_service.py)
 
-建索引时保留这三份文件的相对路径。修改被索引的源码后，保持 Chroma 运行，先停止 API、worker 和查询程序。在 `backend/` 中激活虚拟环境，运行 `python build_index.py`，再启动 API 和 worker。[更新和验证索引](docs/DEVELOPMENT.md#更新或单独验证索引)
+要更新默认索引，保持 Chroma 运行，先停止 API、生成 worker 和查询程序。在 `backend/` 中激活虚拟环境，运行 `python build_index.py`，再启动服务。导入的 GitHub 索引对应导入时的提交，可以在新会话里再次导入仓库来检索更新后的版本。 [更新和验证索引](docs/DEVELOPMENT.md#更新或单独验证索引)

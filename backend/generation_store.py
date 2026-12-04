@@ -6,10 +6,13 @@ from uuid import UUID
 from generation_models import ( GenerationInput, GenerationSnapshot, GenerationState, )
 from datetime import datetime, timezone
 
-from conversation_models import ConversationMessage
+from conversation_models import ConversationMessage, MessageAttachment
 from conversation_store import ConversationStore
 
 class GenerationConflictError(Exception):
+    pass
+
+class GenerationAttachmentError(Exception):
     pass
 
 class GenerationStore:
@@ -167,8 +170,18 @@ class GenerationStore:
             existing_input = self.get_input(snapshot.id)
 
             retry_input = task_input
-            if existing_input is not None and existing_input.author_id is None:
-                retry_input = task_input.model_copy(update={"author_id": None})
+            if existing_input is not None:
+                retry_input = task_input.model_copy(
+                    update={
+                        "collection_name": existing_input.collection_name,
+                        "collection_names": existing_input.collection_names,
+                    }
+                )
+
+                if existing_input.author_id is None:
+                    retry_input = retry_input.model_copy(
+                        update={"author_id": None}
+                    )
 
             if (
                 existing.conversation_id != snapshot.conversation_id
@@ -458,6 +471,40 @@ class GenerationStore:
 
             return current
 
+    def _load_question_attachments(
+        self,
+        connection: sqlite3.Connection,
+        conversation_id: UUID,
+        task_input: GenerationInput,
+    ) -> list[MessageAttachment]:
+        attachments: list[MessageAttachment] = []
+
+        for import_id in task_input.source_import_ids:
+            row = connection.execute(
+                """
+                SELECT file_name
+                FROM source_imports
+                WHERE id = ?
+                AND conversation_id = ?
+                AND owner_id = ?
+                AND state = 'ready'
+                """,
+                (
+                    str(import_id),
+                    str(conversation_id),
+                    str(task_input.author_id),
+                )
+            ).fetchone()
+
+            if row is None:
+                raise GenerationAttachmentError("所选附件不可用或尚未导入完成。")
+
+            attachments.append(
+                MessageAttachment(import_id=import_id, file_name=row[0])
+            )
+
+        return attachments
+
     def _save_conversation_messages(
         self,
         connection: sqlite3.Connection,
@@ -503,6 +550,11 @@ class GenerationStore:
             author_id=task_input.author_id,
             text=task_input.question,
             created_at=now,
+            attachments=self._load_question_attachments(
+                connection,
+                snapshot.conversation_id,
+                task_input,
+            )
         )
 
         answer = ConversationMessage(

@@ -3,6 +3,23 @@ import Foundation
 nonisolated struct CreateConversationRequest: Encodable {
     let id: UUID
     let title: String
+    let sourceSnapshotID: UUID?
+
+    init(
+        id: UUID,
+        title: String,
+        sourceSnapshotID: UUID? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceSnapshotID = sourceSnapshotID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case sourceSnapshotID = "source_snapshot_id"
+    }
 }
 
 nonisolated struct MarkConversationReadRequest: Encodable {
@@ -16,6 +33,7 @@ nonisolated struct ConversationSummary: Decodable, Identifiable {
     let updatedAt: Date
     let memberCount: Int
     let unreadCount: Int?
+    let sourceSnapshotID: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -24,6 +42,7 @@ nonisolated struct ConversationSummary: Decodable, Identifiable {
         case updatedAt = "updated_at"
         case memberCount = "member_count"
         case unreadCount = "unread_count"
+        case sourceSnapshotID = "source_snapshot_id"
     }
 }
 
@@ -55,6 +74,7 @@ nonisolated struct ConversationMessage: Decodable, Identifiable {
     let isExcludedFromContext: Bool
     let createdAt: Date
     let authorID: UUID?
+    let attachments: [MessageAttachment]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -67,6 +87,7 @@ nonisolated struct ConversationMessage: Decodable, Identifiable {
         case isExcludedFromContext = "is_excluded_from_context"
         case createdAt = "created_at"
         case authorID = "author_id"
+        case attachments
     }
 }
 
@@ -78,7 +99,8 @@ extension ConversationMessage {
             text: text,
             sourceChunks: sourceChunks,
             statusText: statusText,
-            authorID: authorID
+            authorID: authorID,
+            attachments: attachments
         )
 
         message.isExcludedFromContext = isExcludedFromContext

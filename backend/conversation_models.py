@@ -13,6 +13,7 @@ class CreateConversationRequest(BaseModel):
         min_length=1,
         max_length=80,
     )
+    source_snapshot_id: UUID | None = None
 
 class ConversationSummary(BaseModel):
     id: UUID
@@ -20,6 +21,7 @@ class ConversationSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     member_count: int = Field(ge=1)
+    source_snapshot_id: UUID | None = None
 
 class ConversationListItem(ConversationSummary):
     unread_count: int = Field(ge=0)
@@ -31,6 +33,10 @@ class ConversationMemberSummary(BaseModel):
 class MarkConversationReadRequest(BaseModel):
     sequence: int = Field(ge=0)
 
+class MessageAttachment(BaseModel):
+    import_id: UUID
+    file_name: str
+
 class ConversationMessage(BaseModel):
     id: UUID
     conversation_id: UUID
@@ -39,6 +45,7 @@ class ConversationMessage(BaseModel):
     author_id: UUID | None = None
 
     text: str = ""
+    attachments: list[MessageAttachment] = Field(default_factory=list)
     source_chunks: list[CodeChunk] = Field(
         default_factory=list,
     )

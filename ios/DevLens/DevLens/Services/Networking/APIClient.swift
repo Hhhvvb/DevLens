@@ -78,7 +78,8 @@ final class APIClient:
     AuthService,
     ProfileService,
     FriendService,
-    ConversationInvitationService {
+    ConversationInvitationService,
+    SourceSnapshotService {
     #if targetEnvironment(simulator)
     private let baseURL = "http://127.0.0.1:8000"
     #else
@@ -572,6 +573,167 @@ final class APIClient:
             path: "/v1/conversations",
             method: "GET",
             accessToken: accessToken
+        )
+    }
+
+    func listSourceSnapshots() async throws -> [SourceSnapshotSummary] {
+        guard let accessToken = accessTokenProvider() else {
+            throw APIError.httpFailure(
+                statusCode: 401,
+                message: "请先登录。"
+            )
+        }
+
+        return try await sendJSONRequest(
+            path: "/v1/source-snapshots",
+            method: "GET",
+            accessToken: accessToken
+        )
+    }
+
+    func listConversationSources(
+        conversationID: UUID
+    ) async throws -> [SourceSnapshotSummary] {
+        return try await sendJSONRequest(
+            path: "/v1/conversations/\(conversationID.uuidString)/sources",
+            method: "GET",
+            accessToken: requireAccessToken()
+        )
+    }
+
+    func addConversationSource(
+        conversationID: UUID,
+        sourceSnapshotID: UUID
+    ) async throws {
+        try await sendExpectingNoContent(
+            path: "/v1/conversations/\(conversationID.uuidString)/sources/\(sourceSnapshotID.uuidString)",
+            method: "PUT",
+            failureMessage: "无法添加源码，请稍后重试。"
+        )
+    }
+
+    func uploadSourceFile(
+        conversationID: UUID,
+        requestID: UUID,
+        fileURL: URL
+    ) async throws -> SourceImportSnapshot {
+        guard fileURL.isFileURL else {
+            throw APIError.serverError("请选择本地文件。")
+        }
+
+        guard var components = URLComponents(
+            string: "\(baseURL)/v1/conversations/\(conversationID.uuidString)/source-imports"
+        ) else {
+            throw APIError.invalidURL
+        }
+
+        components.queryItems = [
+            URLQueryItem(
+                name: "file_name",
+                value: fileURL.lastPathComponent
+            ),
+            URLQueryItem(
+                name: "request_id",
+                value: requestID.uuidString
+            )
+        ]
+
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+
+        guard let url = components.url else {
+            throw APIError.invalidURL
+        }
+
+        let accessToken = try requireAccessToken()
+        let isAccessing = fileURL.startAccessingSecurityScopedResource()
+
+        defer {
+            if isAccessing {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+
+        request.setValue(
+            "Bearer \(accessToken)",
+            forHTTPHeaderField: "Authorization"
+        )
+        request.setValue(
+            "application/octet-stream",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Accept"
+        )
+
+        do {
+            let (data, response) = try await URLSession.shared.upload(
+                for: request,
+                fromFile: fileURL
+            )
+
+            try Task.checkCancellation()
+
+            guard let http = response as? HTTPURLResponse else {
+                throw APIError.invalidResponse
+            }
+
+            guard (200..<300).contains(http.statusCode) else {
+                let failure = try? JSONDecoder().decode(
+                    APIErrorResponse.self,
+                    from: data
+                )
+
+                throw APIError.httpFailure(
+                    statusCode: http.statusCode,
+                    message: failure?.detail ?? "文件上传失败，状态码：\(http.statusCode)"
+                )
+            }
+
+            guard http.statusCode == 202,
+                  http.mimeType?.lowercased() == "application/json" else {
+                throw APIError.invalidResponse
+            }
+
+            return try makeJSONDecoder().decode(
+                SourceImportSnapshot.self,
+                from: data
+            )
+        } catch let error as URLError {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+
+            throw APIError.networkError(error.code)
+        } catch is DecodingError {
+            throw APIError.invalidResponse
+        }
+    }
+
+    func createGitHubImport(
+        conversationID: UUID,
+        request: CreateGitHubImportRequest
+    ) async throws -> SourceImportSnapshot {
+        let body = try JSONEncoder().encode(request)
+        return try await sendJSONRequest(
+            path: "/v1/conversations/\(conversationID.uuidString)/github-imports",
+            method: "POST",
+            body: body,
+            accessToken: requireAccessToken()
+        )
+    }
+
+    func getSourceImport(
+        id: UUID
+    ) async throws -> SourceImportSnapshot {
+        return try await sendJSONRequest(
+            path: "/v1/source-imports/\(id.uuidString)",
+            method: "GET",
+            accessToken: requireAccessToken()
         )
     }
 

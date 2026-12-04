@@ -50,7 +50,9 @@ class SourceDetailsTests(unittest.TestCase):
 
         retriever_class.assert_called_once_with()
         retriever_class.return_value.search.assert_called_once_with(
-            "解释这段代码"
+            "解释这段代码",
+            collection_name=None,
+            collection_names=None,
         )
 
         self.assertEqual(response.status_code, 200)
@@ -90,12 +92,16 @@ class SourceDetailsTests(unittest.TestCase):
                     "start_line": 10,
                     "end_line": 12,
                     "content": "let value = 1\n\nprint(value)",
+                    "page_number": None,
+                    "source_kind": "code",
                 },
                 {
                     "path": "sample.swift",
                     "start_line": 20,
                     "end_line": 20,
                     "content": 'let name = "DevLens"',
+                    "page_number": None,
+                    "source_kind": "code",
                 },
             ],
         )

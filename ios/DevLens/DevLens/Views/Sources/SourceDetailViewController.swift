@@ -2,12 +2,11 @@ import UIKit
 import SwiftUI
 
 final class SourceDetailViewController: UIViewController {
-    private let source: SourceChunk
-    private let pathLabel = UILabel()
-    private let codeTextView = UITextView()
+    private let viewModel: SourceChunkViewModel
+    private let sourceView = SourceDetailView()
 
     init(source: SourceChunk) {
-        self.source = source
+        self.viewModel = SourceChunkViewModel(source: source)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -15,94 +14,21 @@ final class SourceDetailViewController: UIViewController {
         fatalError("请使用 init(source:) 创建源码详情")
     }
 
+    override func loadView() {
+        view = sourceView
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        title = "源码片段"
-        view.backgroundColor = .systemBackground
+        title = viewModel.title
 
-        setupViews()
-        setupLayout()
-        displaySource()
-    }
-
-    private func setupViews() {
-        pathLabel.numberOfLines = 0
-        pathLabel.font = .preferredFont(forTextStyle: .subheadline)
-        pathLabel.textColor = .secondaryLabel
-        pathLabel.adjustsFontForContentSizeCategory = true
-
-        codeTextView.isEditable = false
-        codeTextView.isSelectable = true
-        codeTextView.backgroundColor = .secondarySystemBackground
-        codeTextView.textColor = .label
-
-        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
-        codeTextView.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: font)
-
-        codeTextView.adjustsFontForContentSizeCategory = true
-        codeTextView.textContainerInset = UIEdgeInsets(
-            top: 12,
-            left: 8,
-            bottom: 12,
-            right: 8
+        sourceView.display(
+            path: viewModel.path,
+            locationText: viewModel.locationText,
+            contentText: viewModel.contentText,
+            isDocument: viewModel.isDocument
         )
-    }
-
-    private func setupLayout() {
-        pathLabel.translatesAutoresizingMaskIntoConstraints = false
-        codeTextView.translatesAutoresizingMaskIntoConstraints = false
-
-        view.addSubview(pathLabel)
-        view.addSubview(codeTextView)
-
-        let safeArea = view.safeAreaLayoutGuide
-
-        NSLayoutConstraint.activate([
-            pathLabel.topAnchor.constraint(
-                equalTo: safeArea.topAnchor,
-                constant: 12
-            ),
-            pathLabel.leadingAnchor.constraint(
-                equalTo: safeArea.leadingAnchor,
-                constant: 16
-            ),
-            pathLabel.trailingAnchor.constraint(
-                equalTo: safeArea.trailingAnchor,
-                constant: -16
-            ),
-
-            codeTextView.topAnchor.constraint(
-                equalTo: pathLabel.bottomAnchor,
-                constant: 12
-            ),
-            codeTextView.leadingAnchor.constraint(
-                equalTo: safeArea.leadingAnchor,
-                constant: 16
-            ),
-            codeTextView.trailingAnchor.constraint(
-                equalTo: safeArea.trailingAnchor,
-                constant: -16
-            ),
-            codeTextView.bottomAnchor.constraint(
-                equalTo: safeArea.bottomAnchor,
-                constant: -12
-            )
-        ])
-    }
-
-    private func displaySource() {
-        pathLabel.text = "\(source.path)\n第 \(source.startLine)–\(source.endLine) 行"
-
-        let lines = source.content.components(separatedBy: "\n")
-        var numberedLines: [String] = []
-
-        for (offset, line) in lines.enumerated() {
-            let lineNumber = source.startLine + offset
-            numberedLines.append("\(lineNumber) \(line)")
-        }
-
-        codeTextView.text = numberedLines.joined(separator: "\n")
     }
 }
 

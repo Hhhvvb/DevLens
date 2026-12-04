@@ -10,8 +10,10 @@ final class SourceListViewController: UICollectionViewController {
     > { cell, _, source in
         var content = cell.defaultContentConfiguration()
 
-        content.text = source.path
-        content.secondaryText = "第 \(source.startLine)–\(source.endLine) 行"
+        let viewModel = SourceChunkViewModel(source: source)
+
+        content.text = viewModel.path
+        content.secondaryText = viewModel.locationText
 
         content.textProperties.numberOfLines = 0
         content.secondaryTextProperties.color = .secondaryLabel
@@ -40,7 +42,7 @@ final class SourceListViewController: UICollectionViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        title = "本次参考源码"
+        title = "本次参考资料"
         collectionView.allowsSelection = true
     }
 
