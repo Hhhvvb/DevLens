@@ -43,6 +43,7 @@ final class ChatViewController:
     private let sourceService: any ConversationService & SourceSnapshotService
     private var sourceImportTask: Task<Void, Never>?
     private var sourceImportErrorMessage: String?
+    private var pendingSearchMessageID: UUID?
 
     private lazy var messageRegistration = UICollectionView.CellRegistration<ChatMessageCell, ChatMessage> {
         [weak self] cell, _, message in
@@ -140,6 +141,13 @@ final class ChatViewController:
         )
 
         self.generationButton = generationButton
+        let searchButton = UIBarButtonItem(
+            image: UIImage(systemName: "magnifyingglass"),
+            primaryAction: UIAction { [weak self] _ in
+                self?.showMessageSearch()
+            }
+        )
+        searchButton.accessibilityLabel = "搜索消息"
 
         if onInviteFriends != nil {
             let inviteButton = UIBarButtonItem(
@@ -151,9 +159,9 @@ final class ChatViewController:
             )
             inviteButton.accessibilityLabel = "邀请好友"
 
-            navigationItem.rightBarButtonItems = [generationButton, inviteButton]
+            navigationItem.rightBarButtonItems = [generationButton, searchButton ,inviteButton]
         } else {
-            navigationItem.rightBarButtonItems = [generationButton]
+            navigationItem.rightBarButtonItems = [generationButton, searchButton]
         }
 
         messageInputView.onSend = { [weak self] text in
@@ -217,6 +225,7 @@ final class ChatViewController:
         super.viewDidAppear(animated)
 
         isPageVisible = true
+        scrollToSearchResultIfNeeded()
         loadMemberNamesIfNeeded()
         requestConversationSync()
         reportReadPositionIfNeeded()
@@ -638,6 +647,19 @@ final class ChatViewController:
         let sourceList = SourceListViewController(sources: message.sourceChunks)
 
         navigationController?.pushViewController(sourceList, animated: true)
+    }
+
+    private func showMessageSearch() {
+        let searchViewModel = MessageSearchViewModel(messages: messages)
+        let controller = MessageSearchViewController(viewModel: searchViewModel)
+        controller.onSelectMessage = { [weak self] messageID in
+            guard let self else { return }
+
+            self.pendingSearchMessageID = messageID
+            self.shouldFollowLatest = false
+            self.shouldResumeAfterScrolling = false
+        }
+        navigationController?.pushViewController(controller, animated: true)
     }
 
     private func persistMessages(force: Bool) {
@@ -1325,6 +1347,23 @@ final class ChatViewController:
 
         conversation.sourceImports = snapshots
         persistMessages(force: true)
+    }
+
+    private func scrollToSearchResultIfNeeded() {
+        guard let messageID = pendingSearchMessageID else { return }
+        pendingSearchMessageID = nil
+
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else {
+            return
+        }
+
+        collectionView.layoutIfNeeded()
+        collectionView.scrollToItem(
+            at: IndexPath(item: index, section: 0),
+            at: .top,
+            animated: false
+        )
+        updateLatestButtonVisibility()
     }
 }
 
